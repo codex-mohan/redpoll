@@ -1856,6 +1856,14 @@ td {
 
 /* ------------------------------------------------------------ responsive */
 
+/* Wide screens get a wider shell so the console fills a 1080p frame. */
+@media (min-width: 1600px) {
+  .topbar-inner,
+  .shell {
+    width: min(calc(100% - 96px), 1640px);
+  }
+}
+
 @media (max-width: 1080px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);

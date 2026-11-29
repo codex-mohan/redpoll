@@ -1,0 +1,75 @@
+{
+  "durationSeconds": 103.51,
+  "cues": [
+    {
+      "at": 2.44,
+      "step": "01 · THE JOB",
+      "text": "A provider ships a release. Nothing in the consumer repo changed."
+    },
+    {
+      "at": 6.66,
+      "step": "02 · TRIGGER",
+      "text": "One replay: the same assertion against the previous and current API."
+    },
+    {
+      "at": 14.59,
+      "step": "03 · UNATTENDED",
+      "text": "Compare specs → rank checks → replay both sides. No keyboard from here."
+    },
+    {
+      "at": 21.8,
+      "step": "04 · EVIDENCE",
+      "text": "Same assertion: passes on the previous payload, fails on the current one."
+    },
+    {
+      "at": 25.71,
+      "step": "05 · PROOF",
+      "text": "The surviving control consumer still passes, so the break is attributable."
+    },
+    {
+      "at": 31.08,
+      "step": "06 · PROOF",
+      "text": "Removed field, raw payloads, and the exact source line of the assertion."
+    },
+    {
+      "at": 34.8,
+      "step": "07 · RECEIPT",
+      "text": "One deduplicated issue receipt. Repeat the release and the id stays the same."
+    },
+    {
+      "at": 50.7,
+      "step": "08 · DEDUPLICATION",
+      "text": "Existing local issue — reused, not filed twice."
+    },
+    {
+      "at": 53.33,
+      "step": "09 · NO FALSE POSITIVES",
+      "text": "Additive control: both checks pass, so nothing is filed."
+    },
+    {
+      "at": 65.41,
+      "step": "10 · KILL SWITCH",
+      "text": "Slow provider. Stop aborts the in-flight read and keeps partial evidence."
+    },
+    {
+      "at": 82.24,
+      "step": "11 · AUDIT TRAIL",
+      "text": "Every stage is timestamped, including the cancellation."
+    },
+    {
+      "at": 85.26,
+      "step": "12 · AGGREGATES",
+      "text": "Insights: outcomes, duration distribution, stage cost, pass rate before/after."
+    },
+    {
+      "at": 91.99,
+      "step": "13 · CONFIG",
+      "text": "Settings: effective provider route, schedule, delivery, retention."
+    },
+    {
+      "at": 98.3,
+      "step": "14 · REPRODUCE",
+      "text": "pnpm install --frozen-lockfile && pnpm demo — the same run, in under a minute."
+    }
+  ]
+}

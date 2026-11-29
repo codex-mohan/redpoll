@@ -8,3 +8,6 @@ test-results/
 apps/web/dist/
 .redpoll-offline-stage/
 debug.log
+demo/raw.webm
+demo/page*.webm
+demo/frames/
