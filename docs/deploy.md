@@ -2,10 +2,10 @@
 
 Two supported paths. Both are single-process, need no database server and no external account. Pick one.
 
-| Path | Command | What a judge sees | Live integrations |
-| --- | --- | --- | --- |
-| Node, loopback | `pnpm install --frozen-lockfile && pnpm demo` | Full console on `http://127.0.0.1:4173`, model planner and GitHub delivery available if keys are set | Yes |
-| Container, fixture | `docker compose up --build` | Same console on `http://127.0.0.1:4173`, session-scoped fixture, run budgets | No, by design |
+| Path               | Command                                       | What a judge sees                                                                                    | Live integrations |
+| ------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------- |
+| Node, loopback     | `pnpm install --frozen-lockfile && pnpm demo` | Full console on `http://127.0.0.1:4173`, model planner and GitHub delivery available if keys are set | Yes               |
+| Container, fixture | `docker compose up --build`                   | Same console on `http://127.0.0.1:4173`, session-scoped fixture, run budgets                         | No, by design     |
 
 Requirements: Node.js 24 or newer and pnpm 10 for the first path; Docker for the second. First run downloads dependencies, so budget two to four minutes on a normal connection and far less than the fifteen-minute limit.
 
@@ -62,17 +62,38 @@ REDPOLL_PORT=4173
 REDPOLL_DATA_DIR=/data
 ```
 
-| Setting | Value |
-| --- | --- |
-| Port | Route the platform's port to `REDPOLL_PORT` (default 4173) |
-| Health | `GET /healthz` → 200 |
-| Storage | Mount a writable disk at `REDPOLL_DATA_DIR` (image default `/data`) |
-| Proxy | Preserve the public `Host` header, do not buffer `text/event-stream`, terminate TLS at the proxy |
-| User | The image runs as `node`; the data directory must be writable by it |
+| Setting | Value                                                                                            |
+| ------- | ------------------------------------------------------------------------------------------------ |
+| Port    | Route the platform's port to `REDPOLL_PORT` (default 4173)                                       |
+| Health  | `GET /healthz` → 200                                                                             |
+| Storage | Mount a writable disk at `REDPOLL_DATA_DIR` (image default `/data`)                              |
+| Proxy   | Preserve the public `Host` header, do not buffer `text/event-stream`, terminate TLS at the proxy |
+| User    | The image runs as `node`; the data directory must be writable by it                              |
 
 The process exits at startup if `REDPOLL_PUBLIC_ORIGIN` is not an exact HTTPS origin, if the origin carries credentials or a path, or if GitHub or model credentials are present. That is the guardrail that keeps a public endpoint from reaching paid services.
 
 Hosted limits: 12 runs per hour per browser session, 30 runs per minute across the instance, four concurrent runs, run records expire after 24 hours. See `apps/runtime/demo-session.ts`.
+
+## Start a public demo in two minutes
+
+For a live link during judging, without a hosting account:
+
+```sh
+# 1. Public tunnel to a spare local port
+docker run -d --name redpoll-tunnel \
+  --add-host host.docker.internal:host-gateway \
+  cloudflare/cloudflared:latest tunnel --url http://host.docker.internal:4174
+
+# 2. Read the printed https://<random>.trycloudflare.com URL
+docker logs redpoll-tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com'
+
+# 3. Start the runtime in hosted mode on that origin
+REDPOLL_PORT=4174 REDPOLL_DATA_DIR=.redpoll-live \
+REDPOLL_PUBLIC_ORIGIN=https://<random>.trycloudflare.com \
+  node apps/runtime/server.ts
+```
+
+The tunnel URL is ephemeral: it lives while the container runs. Recreate the pair if either stops, and set `REDPOLL_PUBLIC_ORIGIN` to the new URL before starting the runtime. Hosted mode rejects credentials, so this link can be shared safely.
 
 ## Verify a deployment
 
@@ -100,10 +121,10 @@ The fixture provider is a real HTTP server on an ephemeral loopback port inside 
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| `EADDRINUSE` on start | Another process holds 4173 | `REDPOLL_PORT=4180 pnpm demo` (and open that port) |
-| `Use the displayed Redpoll URL.` | `Host`/`Origin` mismatch | Open the exact origin printed at startup; do not use `localhost` when the origin is `127.0.0.1` |
-| Console renders unstyled or blank after an edit | The runtime caches static assets at startup | `pnpm build:web`, then restart |
-| Container starts then exits | Credentials present with `REDPOLL_PUBLIC_ORIGIN` set | Remove `REDPOLL_MODELS` / `REDPOLL_GITHUB_*`, or unset the public origin |
-| Model route says "No model credentials" | `REDPOLL_MODELS` unset or the key missing | Add both, restart, then use **Settings → Test model route** |
+| Symptom                                         | Cause                                                | Fix                                                                                             |
+| ----------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `EADDRINUSE` on start                           | Another process holds 4173                           | `REDPOLL_PORT=4180 pnpm demo` (and open that port)                                              |
+| `Use the displayed Redpoll URL.`                | `Host`/`Origin` mismatch                             | Open the exact origin printed at startup; do not use `localhost` when the origin is `127.0.0.1` |
+| Console renders unstyled or blank after an edit | The runtime caches static assets at startup          | `pnpm build:web`, then restart                                                                  |
+| Container starts then exits                     | Credentials present with `REDPOLL_PUBLIC_ORIGIN` set | Remove `REDPOLL_MODELS` / `REDPOLL_GITHUB_*`, or unset the public origin                        |
+| Model route says "No model credentials"         | `REDPOLL_MODELS` unset or the key missing            | Add both, restart, then use **Settings → Test model route**                                     |

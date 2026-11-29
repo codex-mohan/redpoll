@@ -37,6 +37,10 @@ Track: **Developer Workflow**. Everything below is checked against the [official
 3. Optional live integrations: one model provider key and one scoped GitHub token, exercised once and recorded in `phases.md`.
 4. The official Trap Pack, if the kickoff email or Discord has it, appended to `tests/` with its own results file.
 
+## Live demo
+
+The public demo runs the same image in hosted fixture mode behind a Cloudflare quick tunnel; the temporary URL is handed out at submission time. To stand one up, follow [Start a public demo](docs/deploy.md#start-a-public-demo-in-two-minutes). A run through the public link produces the same `Break verified` verdict and a session-scoped receipt as the loopback console.
+
 ## Reproduce the evidence here
 
 ```sh
