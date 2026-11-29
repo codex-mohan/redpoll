@@ -1,73 +1,73 @@
 {
-  "durationSeconds": 129.5,
+  "durationSeconds": 119.42,
   "cues": [
     {
-      "at": 1.48,
+      "at": 1.39,
       "step": "01 · THE JOB",
       "text": "A provider ships a release. Nothing in the consumer repo changed."
     },
     {
-      "at": 7.92,
+      "at": 7.82,
       "step": "02 · TRIGGER",
       "text": "One replay: the same assertion against the previous and current API."
     },
     {
-      "at": 14.34,
+      "at": 14.24,
       "step": "03 · UNATTENDED",
       "text": "Compare specs → rank checks → replay both sides. No keyboard from here."
     },
     {
-      "at": 22.71,
+      "at": 21.98,
       "step": "04 · EVIDENCE",
       "text": "Same assertion: passes on the previous payload, fails on the current one."
     },
     {
-      "at": 28.54,
+      "at": 27.81,
       "step": "05 · PROOF",
       "text": "The surviving control consumer still passes, so the break is attributable."
     },
     {
-      "at": 37.01,
+      "at": 36.13,
       "step": "06 · PROOF",
       "text": "Removed field, both raw payloads, and the exact source line."
     },
     {
-      "at": 43.68,
+      "at": 42.81,
       "step": "07 · RECEIPT",
       "text": "One issue receipt, keyed by a fingerprint over the change and the consumer revision."
     },
     {
-      "at": 58.72,
+      "at": 56.31,
       "step": "08 · DEDUPLICATION",
       "text": "Run it again: the same receipt is reused. No duplicate issue."
     },
     {
-      "at": 73.16,
+      "at": 68.37,
       "step": "09 · NO FALSE POSITIVES",
       "text": "Additive release: both checks pass, so nothing is filed."
     },
     {
-      "at": 78.3,
+      "at": 73.5,
       "step": "10 · KILL SWITCH",
       "text": "A slow provider. Stop aborts the in-flight read and keeps partial evidence."
     },
     {
-      "at": 92.07,
+      "at": 83.84,
       "step": "11 · AUDIT TRAIL",
       "text": "Every stage is timestamped, including the cancellation. The run exports as JSON."
     },
     {
-      "at": 101.34,
+      "at": 92.52,
       "step": "12 · AGGREGATES",
       "text": "Insights: outcomes, duration distribution, stage cost, pass rate before and after."
     },
     {
-      "at": 112.71,
+      "at": 103.29,
       "step": "13 · CONFIG",
       "text": "Settings: effective provider route, schedule, delivery, retention."
     },
     {
-      "at": 121.62,
+      "at": 111.55,
       "step": "14 · REPRODUCE",
       "text": "Clone it, install it, run it. The same replay, on your machine, in under a minute."
     }

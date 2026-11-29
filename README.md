@@ -92,9 +92,9 @@ pnpm redpoll watch examples/shipment.profile.json --every 30
 
 ## Demo video
 
-[`demo/redpoll-demo-voice.mp4`](demo/redpoll-demo-voice.mp4) — 2:09, 1080p, narrated. Every frame is a real capture of this console against the running runtime: the run is planned by Mastra, the tool call is in the trace, the verdict comes from the replay.
+[`demo/redpoll-demo-voice.mp4`](demo/redpoll-demo-voice.mp4) — 2:29, 1080p, narrated. Opens on a 31-second title sequence (`demo/intro.html`, animated CSS), then cuts to the console. Every frame is a real capture of this console against the running runtime: the run is planned by Mastra, the tool call is in the trace, the verdict comes from the replay.
 
-Reproduce it: `node scripts/record-demo.mjs && node scripts/mux-voice.mjs`. The recorder drives the real UI, waits for each run to settle, writes `demo/cues.json`, and the mux places the narration on those cues. Script and cue table: [demo/narration.md](demo/narration.md).
+Reproduce it: `node scripts/record-intro.mjs && node scripts/record-demo.mjs && node scripts/narrate.mjs && node scripts/mux-voice.mjs`. The recorder drives the real UI, waits for each run to settle, writes `demo/cues.json`, and the mux places the narration on those cues. Script and cue table: [demo/narration.md](demo/narration.md).
 
 ## Deploy and verify
 

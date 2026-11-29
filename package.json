@@ -20,7 +20,9 @@
     "build:web": "esbuild apps/web/runtime.ts --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js",
     "demo:record": "node scripts/record-demo.mjs",
     "demo:mux": "node scripts/mux-voice.mjs",
-    "demo:video": "node scripts/record-demo.mjs && node scripts/mux-voice.mjs"
+    "demo:video": "node scripts/record-intro.mjs && node scripts/record-demo.mjs && node scripts/narrate.mjs && node scripts/mux-voice.mjs",
+    "demo:intro": "node scripts/record-intro.mjs",
+    "demo:narrate": "node scripts/narrate.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

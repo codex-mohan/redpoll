@@ -54,14 +54,16 @@ await Promise.race([
   ),
 ]);
 
-// Real runs before recording, so the charts are populated.
+// Real runs before recording, so the charts are populated. The last one must
+// be a clean "No break", otherwise the console opens on an inconclusive run.
 for (const scenario of [
   "removed",
-  "removed",
   "handled",
+  "removed",
   "delayed",
   "removed",
   "unavailable",
+  "handled",
 ]) {
   await fetch(`${origin}/api/provider/release`, {
     method: "POST",

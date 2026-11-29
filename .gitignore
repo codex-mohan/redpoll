@@ -13,3 +13,7 @@ demo/page*.webm
 demo/frames/
 demo/redpoll-demo.mp4
 demo/voice/*.wav
+demo/voice2/
+demo/intro.webm
+demo/master.mp4
+demo/concat.txt
