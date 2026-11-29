@@ -1,75 +1,75 @@
 {
-  "durationSeconds": 103.51,
+  "durationSeconds": 129.5,
   "cues": [
     {
-      "at": 2.44,
+      "at": 1.48,
       "step": "01 · THE JOB",
       "text": "A provider ships a release. Nothing in the consumer repo changed."
     },
     {
-      "at": 6.66,
+      "at": 7.92,
       "step": "02 · TRIGGER",
       "text": "One replay: the same assertion against the previous and current API."
     },
     {
-      "at": 14.59,
+      "at": 14.34,
       "step": "03 · UNATTENDED",
       "text": "Compare specs → rank checks → replay both sides. No keyboard from here."
     },
     {
-      "at": 21.8,
+      "at": 22.71,
       "step": "04 · EVIDENCE",
       "text": "Same assertion: passes on the previous payload, fails on the current one."
     },
     {
-      "at": 25.71,
+      "at": 28.54,
       "step": "05 · PROOF",
       "text": "The surviving control consumer still passes, so the break is attributable."
     },
     {
-      "at": 31.08,
+      "at": 37.01,
       "step": "06 · PROOF",
-      "text": "Removed field, raw payloads, and the exact source line of the assertion."
+      "text": "Removed field, both raw payloads, and the exact source line."
     },
     {
-      "at": 34.8,
+      "at": 43.68,
       "step": "07 · RECEIPT",
-      "text": "One deduplicated issue receipt. Repeat the release and the id stays the same."
+      "text": "One issue receipt, keyed by a fingerprint over the change and the consumer revision."
     },
     {
-      "at": 50.7,
+      "at": 58.72,
       "step": "08 · DEDUPLICATION",
-      "text": "Existing local issue — reused, not filed twice."
+      "text": "Run it again: the same receipt is reused. No duplicate issue."
     },
     {
-      "at": 53.33,
+      "at": 73.16,
       "step": "09 · NO FALSE POSITIVES",
-      "text": "Additive control: both checks pass, so nothing is filed."
+      "text": "Additive release: both checks pass, so nothing is filed."
     },
     {
-      "at": 65.41,
+      "at": 78.3,
       "step": "10 · KILL SWITCH",
-      "text": "Slow provider. Stop aborts the in-flight read and keeps partial evidence."
+      "text": "A slow provider. Stop aborts the in-flight read and keeps partial evidence."
     },
     {
-      "at": 82.24,
+      "at": 92.07,
       "step": "11 · AUDIT TRAIL",
-      "text": "Every stage is timestamped, including the cancellation."
+      "text": "Every stage is timestamped, including the cancellation. The run exports as JSON."
     },
     {
-      "at": 85.26,
+      "at": 101.34,
       "step": "12 · AGGREGATES",
-      "text": "Insights: outcomes, duration distribution, stage cost, pass rate before/after."
+      "text": "Insights: outcomes, duration distribution, stage cost, pass rate before and after."
     },
     {
-      "at": 91.99,
+      "at": 112.71,
       "step": "13 · CONFIG",
       "text": "Settings: effective provider route, schedule, delivery, retention."
     },
     {
-      "at": 98.3,
+      "at": 121.62,
       "step": "14 · REPRODUCE",
-      "text": "pnpm install --frozen-lockfile && pnpm demo — the same run, in under a minute."
+      "text": "Clone it, install it, run it. The same replay, on your machine, in under a minute."
     }
   ]
 }

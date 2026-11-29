@@ -90,6 +90,12 @@ pnpm redpoll watch examples/shipment.profile.json --every 30
 
 `watch` checks immediately, then reruns when the tracked response field set changes. Use Ctrl+C to stop. See [profile configuration](docs/profiles.md), [GitHub delivery](docs/github.md), and the optional [model planner](docs/model-planner.md).
 
+## Demo video
+
+[`demo/redpoll-demo-voice.mp4`](demo/redpoll-demo-voice.mp4) — 2:09, 1080p, narrated. Every frame is a real capture of this console against the running runtime: the run is planned by Mastra, the tool call is in the trace, the verdict comes from the replay.
+
+Reproduce it: `node scripts/record-demo.mjs && node scripts/mux-voice.mjs`. The recorder drives the real UI, waits for each run to settle, writes `demo/cues.json`, and the mux places the narration on those cues. Script and cue table: [demo/narration.md](demo/narration.md).
+
 ## Deploy and verify
 
 Two supported run paths. A judge can use either; both serve the same console.

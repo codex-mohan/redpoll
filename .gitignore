@@ -11,3 +11,5 @@ debug.log
 demo/raw.webm
 demo/page*.webm
 demo/frames/
+demo/redpoll-demo.mp4
+demo/voice/*.wav

@@ -138,7 +138,9 @@ export function createMastraRanker(
       const result = await agent.generate(context, {
         abortSignal: signal,
         maxSteps: planner ? 4 : 1,
-        modelSettings: { maxOutputTokens: 120, maxRetries: 0 },
+        // Reasoning models spend output tokens on thinking before the answer; 120
+        // truncated every current Claude and GPT model into invalid JSON.
+        modelSettings: { maxOutputTokens: 1024, maxRetries: 0 },
         onStepFinish: ({ usage }) => {
           stepInput += tokenCount(usage?.inputTokens) ?? 0;
           stepOutput += tokenCount(usage?.outputTokens) ?? 0;

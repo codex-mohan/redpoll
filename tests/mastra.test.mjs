@@ -65,7 +65,7 @@ test("Mastra generates and validates a fallback provider plan, then caches the s
   assert.deepEqual(result.attemptedModels, ["openai/mock", "anthropic/mock"]);
   assert.deepEqual(result.usage, { input: 54, output: 18 });
   assert.equal(requests.length, 2);
-  assert.equal(requests[0].maxOutputTokens, 120);
+  assert.equal(requests[0].maxOutputTokens, 1024);
   assert.ok(requests[0].abortSignal);
   assert.doesNotMatch(
     JSON.stringify(requests[0].prompt),

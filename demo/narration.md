@@ -23,26 +23,26 @@ Rules check: the brief requires no audio. A voiceover is optional. What matters 
 | 13  | CONFIG             | Settings shows the effective provider route, the schedule, delivery and retention.          | 12    |
 | 14  | REPRODUCE          | Clone, install, run. The same replay, on your machine, in under a minute.                   | 14    |
 
-## Cue sheet for the current take
+## Current cut
 
-Recorded video: `demo/redpoll-demo.mp4`, 1920×1080, 103.5s, 25 fps. Start each line on these timestamps.
+`demo/redpoll-demo-voice.mp4` — 1920×1080, 129.5s, H.264 + AAC 48 kHz, 11.7 MB. Recorded from the real console with the Mastra route live; every run in it is a real replay. Start each line on these timestamps.
 
-| Beat                    | In     | Caption on screen                                                              |
-| ----------------------- | ------ | ------------------------------------------------------------------------------ |
-| 01 · THE JOB            | 2.44s  | A provider ships a release. Nothing in the consumer repo changed.              |
-| 02 · TRIGGER            | 6.66s  | One replay: the same assertion against the previous and current API.           |
-| 03 · UNATTENDED         | 14.59s | Compare specs → rank checks → replay both sides. No keyboard from here.        |
-| 04 · EVIDENCE           | 21.80s | Same assertion: passes on the previous payload, fails on the current one.      |
-| 05 · PROOF              | 25.71s | The surviving control consumer still passes, so the break is attributable.     |
-| 06 · PROOF              | 31.08s | Removed field, raw payloads, and the exact source line of the assertion.       |
-| 07 · RECEIPT            | 34.80s | One deduplicated issue receipt. Repeat the release and the id stays the same.  |
-| 08 · DEDUPLICATION      | 50.70s | Existing local issue — reused, not filed twice.                                |
-| 09 · NO FALSE POSITIVES | 53.33s | Additive control: both checks pass, so nothing is filed.                       |
-| 10 · KILL SWITCH        | 65.41s | Slow provider. Stop aborts the in-flight read and keeps partial evidence.      |
-| 11 · AUDIT TRAIL        | 82.24s | Every stage is timestamped, including the cancellation.                        |
-| 12 · AGGREGATES         | 85.26s | Insights: outcomes, duration distribution, stage cost, pass rate before/after. |
-| 13 · CONFIG             | 91.99s | Settings: effective provider route, schedule, delivery, retention.             |
-| 14 · REPRODUCE          | 98.30s | pnpm install --frozen-lockfile && pnpm demo — the same run, in under a minute. |
+| Beat                    | In      | Caption on screen                                                                    |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------ |
+| 01 · THE JOB            | 1.48s   | A provider ships a release. Nothing in the consumer repo changed.                    |
+| 02 · TRIGGER            | 7.92s   | One replay: the same assertion against the previous and current API.                 |
+| 03 · UNATTENDED         | 14.34s  | Compare specs → rank checks → replay both sides. No keyboard from here.              |
+| 04 · EVIDENCE           | 22.71s  | Same assertion: passes on the previous payload, fails on the current one.            |
+| 05 · PROOF              | 28.54s  | The surviving control consumer still passes, so the break is attributable.           |
+| 06 · PROOF              | 37.01s  | Removed field, both raw payloads, and the exact source line.                         |
+| 07 · RECEIPT            | 43.68s  | One issue receipt, keyed by a fingerprint over the change and the consumer revision. |
+| 08 · DEDUPLICATION      | 58.72s  | Run it again: the same receipt is reused. No duplicate issue.                        |
+| 09 · NO FALSE POSITIVES | 73.16s  | Additive release: both checks pass, so nothing is filed.                             |
+| 10 · KILL SWITCH        | 78.30s  | A slow provider. Stop aborts the in-flight read and keeps partial evidence.          |
+| 11 · AUDIT TRAIL        | 92.07s  | Every stage is timestamped, including the cancellation. The run exports as JSON.     |
+| 12 · AGGREGATES         | 101.34s | Insights: outcomes, duration distribution, stage cost, pass rate before and after.   |
+| 13 · CONFIG             | 112.71s | Settings: effective provider route, schedule, delivery, retention.                   |
+| 14 · REPRODUCE          | 121.62s | Clone it, install it, run it. The same replay, on your machine, in under a minute.   |
 
 ## Three ways to do the voice
 

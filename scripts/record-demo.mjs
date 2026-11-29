@@ -1,21 +1,26 @@
 /**
- * Records the demo video from the real console.
+ * Records the demo from the real console, paced to the narration.
  *
- * This drives the running app with Playwright and captures it at 1920×1080.
- * Nothing is re-enacted: every stage, verdict and receipt in the resulting
- * video came from a real replay of the bundled provider fixture. Motion is
- * limited to the caption bar and the synthetic cursor so a judge can see it is
- * the product, not a mock-up.
+ * The runtime is started with `.env`, so when a model key is present the run is
+ * planned by Mastra and the trace shows the tool calls. Every beat holds long
+ * enough for its narration line to finish, and the exact cue times are written
+ * to `demo/cues.json` so the audio mux lands on the picture.
  *
  *   node scripts/record-demo.mjs
- *   ffmpeg -i demo/raw.webm -c:v libx264 -pix_fmt yuv420p -crf 20 demo/redpoll-demo.mp4
+ *   node scripts/mux-voice.mjs      # builds demo/redpoll-demo-voice.mp4
  */
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { once } from "node:events";
 import { chromium } from "@playwright/test";
 
 const port = 4198;
@@ -24,15 +29,24 @@ const data = mkdtempSync(join(tmpdir(), "redpoll-demo-"));
 const videoDir = resolve("demo");
 mkdirSync(videoDir, { recursive: true });
 
-const runtime = spawn(process.execPath, ["apps/runtime/server.ts"], {
-  env: {
-    ...process.env,
-    REDPOLL_PORT: String(port),
-    REDPOLL_DATA_DIR: data,
-    REDPOLL_PUBLIC_ORIGIN: "",
+const manifest = JSON.parse(
+  readFileSync(join(videoDir, "voice", "manifest.json"), "utf8"),
+);
+const lineMs = (line) => Math.round((manifest[line - 1].duration + 0.7) * 1000);
+
+let runtime = spawn(
+  process.execPath,
+  ["--env-file-if-exists=.env", "apps/runtime/server.ts"],
+  {
+    env: {
+      ...process.env,
+      REDPOLL_PORT: String(port),
+      REDPOLL_DATA_DIR: data,
+      REDPOLL_PUBLIC_ORIGIN: "",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
   },
-  stdio: ["ignore", "pipe", "inherit"],
-});
+);
 await Promise.race([
   once(runtime.stdout, "data"),
   new Promise((_, reject) =>
@@ -40,7 +54,7 @@ await Promise.race([
   ),
 ]);
 
-// Seed real runs before recording so the charts are populated rather than empty.
+// Real runs before recording, so the charts are populated.
 for (const scenario of [
   "removed",
   "removed",
@@ -54,8 +68,30 @@ for (const scenario of [
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scenario }),
   });
-  await new Promise((done) => setTimeout(done, 450));
+  await new Promise((done) => setTimeout(done, 1200));
 }
+
+// Restart with the same data directory: history survives, the in-process
+// planner cache does not, so the recorded run makes a real model call instead
+// of replaying a cached plan.
+await new Promise((done) => {
+  runtime.once("close", done);
+  runtime.kill();
+});
+runtime = spawn(
+  process.execPath,
+  ["--env-file-if-exists=.env", "apps/runtime/server.ts"],
+  {
+    env: {
+      ...process.env,
+      REDPOLL_PORT: String(port),
+      REDPOLL_DATA_DIR: data,
+      REDPOLL_PUBLIC_ORIGIN: "",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  },
+);
+await once(runtime.stdout, "data");
 
 const browser = await chromium.launch();
 const context = await browser.newContext({
@@ -64,16 +100,17 @@ const context = await browser.newContext({
   recordVideo: { dir: videoDir, size: { width: 1920, height: 1080 } },
 });
 const page = await context.newPage();
-const beat = (ms) => page.waitForTimeout(ms);
+const cues = [];
+let captionAt = Date.now();
+const started = Date.now();
 
 async function decorate() {
   await page.evaluate(() => {
-    // Scale the UI to fill the frame; the caption bar is fixed and unaffected.
     document.documentElement.style.zoom = "1.14";
     const cursor = document.createElement("div");
     cursor.id = "demo-cursor";
     cursor.style.cssText =
-      "position:fixed;z-index:2147483647;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid #e3b878;border-radius:50%;background:rgba(227,184,120,.22);pointer-events:none;transition:transform .06s ease";
+      "position:fixed;z-index:2147483647;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid #e3b878;border-radius:50%;background:rgba(227,184,120,.22);pointer-events:none";
     document.body.append(cursor);
     window.addEventListener(
       "mousemove",
@@ -91,12 +128,10 @@ async function decorate() {
   });
 }
 
-const cues = [];
-const started = Date.now();
-
 async function caption(step, text) {
+  captionAt = Date.now();
   cues.push({
-    at: Number(((Date.now() - started) / 1000).toFixed(2)),
+    at: Number(((captionAt - started) / 1000).toFixed(2)),
     step,
     text,
   });
@@ -110,154 +145,178 @@ async function caption(step, text) {
   );
 }
 
+/** Holds until the narration line has had its duration plus a breath. */
+async function hold(line) {
+  const remaining = lineMs(line) - (Date.now() - captionAt);
+  if (remaining > 0) await page.waitForTimeout(remaining);
+}
+
 async function glide(selector) {
   const box = await page.locator(selector).first().boundingBox();
   if (!box) throw new Error(`no box for ${selector}`);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
-    steps: 22,
+    steps: 20,
   });
-  await beat(420);
-  return box;
+  await page.waitForTimeout(380);
 }
 
-async function click(selector, dwell = 260) {
+async function click(selector, dwell = 240) {
   await glide(selector);
   await page.mouse.down();
-  await beat(90);
+  await page.waitForTimeout(90);
   await page.mouse.up();
-  await beat(dwell);
+  await page.waitForTimeout(dwell);
 }
 
 async function pickScenario(label) {
   await click(".dropdown-trigger");
-  await beat(320);
+  await page.waitForTimeout(300);
   const option = page
     .locator('.dropdown-menu [role="option"]', { hasText: label })
     .first();
   const box = await option.boundingBox();
   if (!box) throw new Error(`no option ${label}`);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
-    steps: 16,
+    steps: 14,
   });
-  await beat(260);
+  await page.waitForTimeout(240);
   await page.mouse.down();
-  await beat(80);
+  await page.waitForTimeout(80);
   await page.mouse.up();
-  await beat(360);
+  await page.waitForTimeout(320);
+}
+
+/** Waits for the selected run to leave the Running state. */
+async function settled(timeout = 45000) {
+  await page.waitForFunction(
+    () => {
+      const verdict = document.getElementById("verdict");
+      const status = verdict?.textContent ?? "";
+      return status !== "" && status !== "Running" && status !== "Ready";
+    },
+    null,
+    { timeout },
+  );
+  await page.waitForTimeout(400);
+}
+
+async function runScenario(label) {
+  await pickScenario(label);
+  await click("#run", 300);
+  await settled();
 }
 
 await page.goto(origin, { waitUntil: "networkidle" });
 await page.waitForSelector(".stat-grid");
 await decorate();
-await page.waitForTimeout(600);
+await page.waitForTimeout(500);
 
 await caption(
   "01 · THE JOB",
   "A provider ships a release. Nothing in the consumer repo changed.",
 );
-await beat(4200);
+await hold(1);
 
 await caption(
   "02 · TRIGGER",
   "One replay: the same assertion against the previous and current API.",
 );
 await pickScenario("Breaking change");
-await beat(600);
+await hold(2);
 
-await click("#run", 400);
-await page
-  .waitForSelector(".stage-grid li[data-state='Running']", { timeout: 8000 })
-  .catch(() => {});
 await caption(
   "03 · UNATTENDED",
   "Compare specs → rank checks → replay both sides. No keyboard from here.",
 );
-await beat(4200);
+await click("#run", 300);
+await settled();
+await hold(3);
 
-await click('[role="tab"][data-tab="runs"]', 700);
+await click('[role="tab"][data-tab="runs"]', 400);
 await page.waitForSelector("#matrix", { state: "visible" });
 await caption(
   "04 · EVIDENCE",
   "Same assertion: passes on the previous payload, fails on the current one.",
 );
-await beat(3800);
+await hold(4);
 
 await caption(
   "05 · PROOF",
   "The surviving control consumer still passes, so the break is attributable.",
 );
-await click(".fold > summary", 700);
-await beat(2600);
+await hold(5);
+
+await click(".fold > summary", 500);
 await caption(
   "06 · PROOF",
-  "Removed field, raw payloads, and the exact source line of the assertion.",
+  "Removed field, both raw payloads, and the exact source line.",
 );
-await beat(2400);
-await click(".fold > summary", 300);
+await hold(6);
 
 await caption(
   "07 · RECEIPT",
-  "One deduplicated issue receipt. Repeat the release and the id stays the same.",
+  "One issue receipt, keyed by a fingerprint over the change and the consumer revision.",
 );
-await beat(1400);
-await click('[role="tab"][data-tab="overview"]', 500);
-await pickScenario("Breaking change");
-await click("#run", 400);
-await beat(2600);
-await click('[role="tab"][data-tab="runs"]', 600);
+await click(".fold > summary", 250);
+await hold(7);
+
+await click('[role="tab"][data-tab="overview"]', 250);
+await runScenario("Breaking change");
+await click('[role="tab"][data-tab="runs"]', 350);
 await page.waitForSelector("#issue", { state: "visible" });
 await caption(
   "08 · DEDUPLICATION",
-  "Existing local issue — reused, not filed twice.",
+  "Run it again: the same receipt is reused. No duplicate issue.",
 );
-await beat(2600);
+await hold(8);
 
+await click('[role="tab"][data-tab="overview"]', 250);
+await runScenario("Additive change");
 await caption(
   "09 · NO FALSE POSITIVES",
-  "Additive control: both checks pass, so nothing is filed.",
+  "Additive release: both checks pass, so nothing is filed.",
 );
-await click('[role="tab"][data-tab="overview"]', 400);
-await pickScenario("Additive change");
-await click("#run", 400);
-await beat(2600);
+await hold(9);
 
 await caption(
   "10 · KILL SWITCH",
-  "Slow provider. Stop aborts the in-flight read and keeps partial evidence.",
+  "A slow provider. Stop aborts the in-flight read and keeps partial evidence.",
 );
 await pickScenario("Slow response");
-await click("#run", 400);
-await beat(900);
-await click("#stop", 600);
-await beat(1600);
-await click('[role="tab"][data-tab="runs"]', 400);
-await click("#trace > summary", 600);
+await click("#run", 250);
+await page.waitForTimeout(700);
+await click("#stop", 500);
+await settled(20000);
+await hold(10);
+
+await click('[role="tab"][data-tab="runs"]', 350);
+await click("#trace > summary", 450);
 await caption(
   "11 · AUDIT TRAIL",
-  "Every stage is timestamped, including the cancellation.",
+  "Every stage is timestamped, including the cancellation. The run exports as JSON.",
 );
-await beat(3000);
+await hold(11);
 
+await click('[role="tab"][data-tab="insights"]', 700);
 await caption(
   "12 · AGGREGATES",
-  "Insights: outcomes, duration distribution, stage cost, pass rate before/after.",
+  "Insights: outcomes, duration distribution, stage cost, pass rate before and after.",
 );
-await click('[role="tab"][data-tab="insights"]', 900);
-await beat(3600);
+await hold(12);
 
+await click('[role="tab"][data-tab="settings"]', 700);
 await caption(
   "13 · CONFIG",
   "Settings: effective provider route, schedule, delivery, retention.",
 );
-await click('[role="tab"][data-tab="settings"]', 900);
-await beat(3200);
+await hold(13);
 
+await click('[role="tab"][data-tab="overview"]', 400);
 await caption(
   "14 · REPRODUCE",
-  "pnpm install --frozen-lockfile && pnpm demo — the same run, in under a minute.",
+  "Clone it, install it, run it. The same replay, on your machine, in under a minute.",
 );
-await click('[role="tab"][data-tab="overview"]', 600);
-await beat(2600);
+await hold(14);
 
 writeFileSync(
   join(videoDir, "cues.json"),

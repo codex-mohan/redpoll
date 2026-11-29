@@ -17,7 +17,10 @@
     "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm test:e2e",
     "check": "biome check .",
     "format": "biome format --write .",
-    "build:web": "esbuild apps/web/runtime.ts --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js"
+    "build:web": "esbuild apps/web/runtime.ts --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js",
+    "demo:record": "node scripts/record-demo.mjs",
+    "demo:mux": "node scripts/mux-voice.mjs",
+    "demo:video": "node scripts/record-demo.mjs && node scripts/mux-voice.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
