@@ -7,7 +7,7 @@ import {
   useTransform,
 } from "framer-motion";
 import { useEffect, useMemo } from "react";
-import { AreaChart, Sparkline } from "./charts.jsx";
+import { AreaChart, Sparkline } from "./charts.tsx";
 import {
   accent,
   duration,
@@ -17,16 +17,17 @@ import {
   stages,
   stamp,
   tone,
-} from "./metrics.js";
-import { mount } from "./mount.js";
-import { motionMode } from "./prefs.js";
+} from "./metrics.ts";
+import { mount } from "./mount.ts";
+import { motionMode } from "./prefs.ts";
+import type { Names, PickRun, Run } from "./types.ts";
 
 /** Overview: the live replay story for the selected run. */
 
-function AnimatedNumber({ value }) {
+function AnimatedNumber({ value }: { value: number }) {
   const reduce = useReducedMotion();
   const raw = useMotionValue(value);
-  const text = useTransform(raw, (current) =>
+  const text = useTransform(raw, (current: number) =>
     Math.round(current).toLocaleString(),
   );
   useEffect(() => {
@@ -40,7 +41,17 @@ function AnimatedNumber({ value }) {
   return <motion.span>{text}</motion.span>;
 }
 
-function Stat({ index, label, value, unit, note, series, color }) {
+type StatProps = {
+  index: number;
+  label: string;
+  value: number;
+  unit?: string;
+  note: string;
+  series?: number[];
+  color: string;
+};
+
+function Stat({ index, label, value, unit, note, series, color }: StatProps) {
   const reduce = useReducedMotion();
   return (
     <motion.article
@@ -60,7 +71,7 @@ function Stat({ index, label, value, unit, note, series, color }) {
   );
 }
 
-function Stats({ recent }) {
+function Stats({ recent }: { recent: readonly Run[] }) {
   const data = useMemo(() => metrics(recent), [recent]);
   const series = [...data.durations].reverse();
   return (
@@ -105,14 +116,14 @@ function Stats({ recent }) {
   );
 }
 
-function Stages({ run, names }) {
+function Stages({ run, names }: { run?: Run; names: Names }) {
   const reduce = useReducedMotion();
-  let previous = Date.parse(run?.events[0]?.at);
+  let previous = Date.parse(run?.events[0]?.at ?? "");
   const steps = stages.map(([id, label, legacy]) => {
     const event = run?.events.find((entry) =>
       entry.stage ? entry.stage === id : legacy.test(entry.message),
     );
-    const at = Date.parse(event?.at);
+    const at = Date.parse(event?.at ?? "");
     const ms = at - previous;
     previous = at;
     return { id, label, done: Boolean(event), ms };
@@ -187,7 +198,19 @@ function Stages({ run, names }) {
   );
 }
 
-function Latency({ recent, selected, names, pick, locked }) {
+function Latency({
+  recent,
+  selected,
+  names,
+  pick,
+  locked,
+}: {
+  recent: readonly Run[];
+  selected?: Run;
+  names: Names;
+  pick: PickRun;
+  locked: boolean;
+}) {
   const data = useMemo(
     () =>
       [...recent]
@@ -241,7 +264,13 @@ function Latency({ recent, selected, names, pick, locked }) {
   );
 }
 
-export function renderOverview(recent, selected, names, pick, locked) {
+export function renderOverview(
+  recent: readonly Run[],
+  selected: Run | undefined,
+  names: Names,
+  pick: PickRun,
+  locked: boolean,
+): void {
   mount(
     "stats",
     <MotionConfig reducedMotion={motionMode()}>
@@ -251,7 +280,7 @@ export function renderOverview(recent, selected, names, pick, locked) {
   mount(
     "pipeline",
     <MotionConfig reducedMotion={motionMode()}>
-      <Stages run={selected} names={names} />
+      <Stages names={names} run={selected} />
     </MotionConfig>,
   );
   mount(

@@ -1,22 +1,61 @@
-import { renderOverview } from "./analytics.jsx";
-import { enhanceSelects, refreshSelects } from "./dropdown.js";
-import { renderInsights } from "./insights.jsx";
-import { elapsed, tone } from "./metrics.js";
-import { loadPreferences, savePreferences } from "./prefs.js";
+import { renderOverview } from "./analytics.tsx";
+import { enhanceSelects, refreshSelects } from "./dropdown.ts";
+import { renderInsights } from "./insights.tsx";
+import { elapsed, tone } from "./metrics.ts";
+import { loadPreferences, savePreferences } from "./prefs.ts";
+import type { Names, Run } from "./types.ts";
 
-const byId = (id) => document.getElementById(id);
-const tabNames = ["overview", "runs", "insights", "settings"];
-let scenarios = {};
-let history = [];
-let selected;
-let stream;
+type TabName = "overview" | "runs" | "insights" | "settings";
+
+type RuntimeConfig = {
+  mode: "mastra" | "compatible" | "offline";
+  models: string[];
+  providers: Array<{ id: string; provider: string; kind: string }>;
+  schedule: { cron: string; scenario: string } | null;
+  tools: boolean;
+  github: { repo?: string; mode?: string; configured: boolean };
+  retention: number;
+  dataDir: string | null;
+  hosted: boolean;
+};
+
+type ProbeSummary = {
+  configured: boolean;
+  mode: string;
+  source: "model" | "fallback" | "deterministic";
+  model?: string;
+  durationMs: number;
+  usage?: { input: number; output: number };
+  reason?: string;
+  accepted?: string;
+};
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`Missing element #${id}`);
+  return element as T;
+};
+const tabNames: readonly TabName[] = [
+  "overview",
+  "runs",
+  "insights",
+  "settings",
+];
+let scenarios: Names = {};
+let history: Run[] = [];
+let selected: Run | undefined;
+let stream: EventSource | undefined;
 let busy = false;
-let config;
+let config: RuntimeConfig | undefined;
 let ready = false;
 let connection = "connecting";
-let activeTab = "overview";
+let activeTab: TabName = "overview";
 
-async function request(path, data, timeout = 8000) {
+async function request<T>(
+  path: string,
+  data?: unknown,
+  timeout = 8000,
+): Promise<T> {
   const response = await fetch(
     path,
     data === undefined
@@ -28,25 +67,38 @@ async function request(path, data, timeout = 8000) {
           signal: AbortSignal.timeout(timeout),
         },
   );
-  const body = await response.json().catch(() => {
+  const body: unknown = await response.json().catch(() => {
     throw new Error("Redpoll did not return a valid runtime response.");
   });
-  if (!response.ok) throw new Error(body.error ?? "Runtime request failed.");
-  return body;
+  if (!response.ok) {
+    let message = "Runtime request failed.";
+    if (
+      body &&
+      typeof body === "object" &&
+      "error" in body &&
+      typeof body.error === "string"
+    )
+      message = body.error;
+    throw new Error(message);
+  }
+  return body as T;
 }
 
-function link(id, href) {
-  const item = byId(id);
+function link(id: string, href: string | false | undefined): void {
+  const item = byId<HTMLAnchorElement>(id);
   item.hidden = !href;
   if (href) item.href = href;
 }
 
-function text(id, value) {
+function text(id: string, value: string): void {
   byId(id).textContent = value;
 }
 
-function list(id, entries) {
-  const target = byId(id);
+function list(
+  id: string,
+  entries: ReadonlyArray<readonly [string, string]>,
+): void {
+  const target = byId<HTMLOListElement>(id);
   target.hidden = !entries.length;
   target.replaceChildren(
     ...entries.map(([label, detail]) => {
@@ -64,19 +116,19 @@ function list(id, entries) {
   );
 }
 
-function setConnection(state, label) {
+function setConnection(state: string, label: string): void {
   connection = state;
   byId("environment").dataset.state = state;
   text("connection", label);
 }
 
-function locked() {
+function locked(): boolean {
   return (
     busy || selected?.status === "Running" || Boolean(selected?.publishing)
   );
 }
 
-function modeLabel() {
+function modeLabel(): string {
   const mode = config?.mode;
   if (mode === "mastra") return "Mastra";
   if (mode === "compatible") return "Compatible API";
@@ -86,29 +138,34 @@ function modeLabel() {
 
 /* ------------------------------------------------------------------ tabs */
 
-function selectTab(name, focus = false) {
-  const target = tabNames.includes(name) ? name : "overview";
+function selectTab(name: string, focus = false): void {
+  const target = tabNames.includes(name as TabName)
+    ? (name as TabName)
+    : "overview";
   activeTab = target;
   document.body.dataset.tab = target;
-  for (const tab of document.querySelectorAll('[role="tab"]')) {
+  for (const tab of document.querySelectorAll<HTMLElement>('[role="tab"]')) {
     const on = tab.dataset.tab === target;
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
-    const panel = byId(`panel-${tab.dataset.tab}`);
+    const panel = document.getElementById(`panel-${tab.dataset.tab}`);
     if (panel) panel.hidden = !on;
   }
   if (window.location.hash !== `#${target}`)
     window.history.replaceState(null, "", `#${target}`);
   window.scrollTo(0, 0);
   paint();
-  if (focus) byId(`panel-${target}`)?.focus({ preventScroll: true });
+  if (focus)
+    document.getElementById(`panel-${target}`)?.focus({ preventScroll: true });
 }
 
-byId("tab-overview")
-  .closest(".tabs")
-  .addEventListener("keydown", (event) => {
+document
+  .getElementById("tab-overview")
+  ?.closest(".tabs")
+  ?.addEventListener("keydown", (event) => {
+    if (!(event instanceof KeyboardEvent)) return;
     const index = tabNames.indexOf(activeTab);
-    const offsets = {
+    const offsets: Record<string, number> = {
       ArrowRight: index + 1,
       ArrowLeft: index - 1,
       Home: 0,
@@ -122,14 +179,18 @@ byId("tab-overview")
     );
   });
 
-for (const tab of document.querySelectorAll('[role="tab"]'))
-  tab.addEventListener("click", () => selectTab(tab.dataset.tab));
+for (const tab of document.querySelectorAll<HTMLElement>('[role="tab"]'))
+  tab.addEventListener("click", () => selectTab(tab.dataset.tab ?? "overview"));
 
 document.addEventListener("click", (event) => {
-  const anchor = event.target.closest?.('a[href^="#"]');
+  const target = event.target;
+  const anchor =
+    target instanceof Element
+      ? target.closest<HTMLAnchorElement>('a[href^="#"]')
+      : null;
   if (!anchor) return;
-  const name = anchor.getAttribute("href").slice(1);
-  if (!tabNames.includes(name)) return;
+  const name = anchor.getAttribute("href")?.slice(1) ?? "";
+  if (!tabNames.includes(name as TabName)) return;
   event.preventDefault();
   selectTab(name);
 });
@@ -140,18 +201,21 @@ window.addEventListener("hashchange", () =>
 
 /* -------------------------------------------------------------- controls */
 
-function paintControls() {
-  byId("scenario").disabled = !ready || locked();
-  byId("run").disabled = !ready || locked() || !byId("scenario").value;
-  byId("stop").disabled = busy || selected?.status !== "Running";
+function paintControls(): void {
+  byId<HTMLSelectElement>("scenario").disabled = !ready || locked();
+  byId<HTMLButtonElement>("run").disabled =
+    !ready || locked() || !byId<HTMLSelectElement>("scenario").value;
+  byId<HTMLButtonElement>("stop").disabled =
+    busy || selected?.status !== "Running";
   const configured = Boolean((config?.models ?? []).length);
-  byId("probe-route").disabled = busy || !ready || !configured;
-  byId("probe-route").title = configured
+  const probe = byId<HTMLButtonElement>("probe-route");
+  probe.disabled = busy || !ready || !configured;
+  probe.title = configured
     ? "Run the configured provider route against a fixed change set"
     : "Set REDPOLL_MODELS to configure a provider route";
 }
 
-function paintPlanner() {
+function paintPlanner(): void {
   const mode = config?.mode;
   const plan = selected?.plan;
   text("engine", modeLabel());
@@ -190,19 +254,19 @@ function paintPlanner() {
           plan.toolCalls?.length
             ? `Tools ${plan.toolCalls.map(({ name }) => name).join(", ")}`
             : undefined,
-          plan.attemptedModels?.length > 1
+          plan.attemptedModels && plan.attemptedModels.length > 1
             ? `Tried ${plan.attemptedModels.join(" → ")}`
             : undefined,
           plan.reason,
         ]
-          .filter(Boolean)
+          .filter((entry): entry is string => Boolean(entry))
           .join(" · ")
       : "",
   );
   list(
     "probe-order",
     (plan?.order ?? []).map((id) => [
-      selected.probes.find((probe) => probe.id === id)?.name ?? id,
+      selected?.probes.find((probe) => probe.id === id)?.name ?? id,
       "",
     ]),
   );
@@ -216,9 +280,9 @@ function paintPlanner() {
   paintRoute();
 }
 
-function paintRoute() {
+function paintRoute(): void {
   const entries = config?.providers ?? [];
-  const target = byId("model-route");
+  const target = byId<HTMLOListElement>("model-route");
   const plan = selected?.plan;
   target.hidden = !entries.length;
   target.replaceChildren(
@@ -255,9 +319,11 @@ function paintRoute() {
 
 /* -------------------------------------------------------------- evidence */
 
-function paintEvidence() {
+function paintEvidence(): void {
   const run = selected;
-  const probe = run?.probes.find(({ id }) => id === byId("probe").value);
+  const probe = run?.probes.find(
+    ({ id }) => id === byId<HTMLSelectElement>("probe").value,
+  );
   const title = run?.status ?? "Ready";
   byId("empty-report").hidden = Boolean(run);
   byId("finding").hidden = !run;
@@ -284,20 +350,24 @@ function paintEvidence() {
       ? `${run.issue.reused ? "Existing local issue" : "Local issue created"} · ${run.issue.title}`
       : "No local issue receipt.",
   );
-  link("receipt", run?.issue && `/issues/${run.issue.id}`);
+  link("receipt", run?.issue ? `/issues/${run.issue.id}` : undefined);
   link(
     "github-receipt",
-    run?.delivery?.state === "delivered" && run.delivery.url,
+    run?.delivery?.state === "delivered" && run.delivery.url
+      ? run.delivery.url
+      : undefined,
   );
-  link("export", run && `/api/runs/${run.id}/export`);
+  link("export", run ? `/api/runs/${run.id}/export` : undefined);
   byId("copy").hidden = !run?.issue;
   byId("delta").hidden = !run?.changes;
   byId("delta").replaceChildren(
     ...(run?.changes
-      ? [
-          ["Removed", run.changes.removed, "red"],
-          ["Added", run.changes.added, "green"],
-        ].map(([label, fields, color]) => {
+      ? (
+          [
+            ["Removed", run.changes.removed, "red"],
+            ["Added", run.changes.added, "green"],
+          ] as const
+        ).map(([label, fields, color]) => {
           const group = document.createElement("span");
           const value = document.createElement("strong");
           value.className = color;
@@ -309,7 +379,7 @@ function paintEvidence() {
   );
   const hasDetail = ["Inconclusive", "Stopped"].includes(title);
   byId("verdict-detail").hidden = !hasDetail;
-  text("verdict-detail", hasDetail ? run?.events.at(-1)?.message : "");
+  text("verdict-detail", hasDetail ? (run?.events.at(-1)?.message ?? "") : "");
   byId("outcomes").replaceChildren(
     ...(run?.probes ?? []).map((entry) => {
       const row = document.createElement("tr");
@@ -330,7 +400,7 @@ function paintEvidence() {
       return row;
     }),
   );
-  for (const side of ["before", "after"]) {
+  for (const side of ["before", "after"] as const) {
     const result = probe?.[side];
     const label = byId(`${side}-label`);
     label.textContent = result ? (result.passed ? "PASS" : "FAIL") : "Pending";
@@ -338,7 +408,7 @@ function paintEvidence() {
     text(
       side,
       result
-        ? `${JSON.stringify(result.payload, null, 2)}\n\nExpected: in_transit\nReceived: ${result.actual ?? "missing"}`
+        ? `${JSON.stringify(result.payload, null, 2)}\n\nExpected: in_transit\nReceived: ${String(result.actual ?? "missing")}`
         : "No response recorded.",
     );
   }
@@ -356,9 +426,11 @@ function paintEvidence() {
 
 /* --------------------------------------------------------------- history */
 
-function paintHistory() {
-  const filter = byId("history-filter").value;
-  const priorFocus = document.activeElement?.dataset.run;
+function paintHistory(): void {
+  const filter = byId<HTMLSelectElement>("history-filter").value;
+  const focused = document.activeElement;
+  const priorFocus =
+    focused instanceof HTMLElement ? focused.dataset.run : undefined;
   const matching = history.filter(
     (entry) => !filter || entry.status === filter,
   );
@@ -393,7 +465,7 @@ function paintHistory() {
   );
   if (priorFocus)
     byId("history")
-      .querySelector(`[data-run="${priorFocus}"]`)
+      .querySelector<HTMLElement>(`[data-run="${priorFocus}"]`)
       ?.focus({ preventScroll: true });
   if (!matching.length) {
     const empty = document.createElement("li");
@@ -405,11 +477,11 @@ function paintHistory() {
 
 /* -------------------------------------------------------------- settings */
 
-function paintSettings() {
+function paintSettings(): void {
   text("settings-mode", modeLabel());
   byId("settings-mode").dataset.mode = config?.mode ?? "";
   const github = config?.github;
-  const rows = [
+  const rows: Array<[string, string]> = [
     ["Mode", modeLabel()],
     ["Models", (config?.models ?? []).join(" · ") || "none configured"],
     ["Planner tools", config?.tools ? "enabled" : "disabled"],
@@ -422,7 +494,7 @@ function paintSettings() {
     [
       "GitHub",
       github?.configured
-        ? `${github.repo} · ${github.mode}`
+        ? `${github.repo ?? "configured"} · ${github.mode ?? "manual"}`
         : "not configured · local receipts only",
     ],
     ["Retention", `${config?.retention ?? 48} runs`],
@@ -440,10 +512,14 @@ function paintSettings() {
   );
 }
 
-byId("probe-route").addEventListener("click", () =>
+byId<HTMLButtonElement>("probe-route").addEventListener("click", () =>
   act(async () => {
     text("probe-status", "Testing model route…");
-    const result = await request("/api/planner/probe", {}, 15_000);
+    const result = await request<ProbeSummary>(
+      "/api/planner/probe",
+      {},
+      15_000,
+    );
     const outcome = !result.configured
       ? "No model credentials"
       : result.source === "model"
@@ -458,35 +534,43 @@ byId("probe-route").addEventListener("click", () =>
         `${result.durationMs} ms`,
         result.model,
         result.usage
-          ? `${result.usage.input} in / ${result.usage.out} out`
+          ? `${result.usage.input} in / ${result.usage.output} out`
           : undefined,
         result.reason,
         result.accepted ? `accepted ${result.accepted}` : undefined,
       ]
-        .filter(Boolean)
+        .filter((entry): entry is string => Boolean(entry))
         .join(" · "),
     );
   }),
 );
 
-byId("settings-health").addEventListener("click", () =>
+byId<HTMLButtonElement>("settings-health").addEventListener("click", () =>
   act(async () => {
     text("settings-health-status", "Checking…");
     const started = performance.now();
     const response = await fetch("/healthz", {
       signal: AbortSignal.timeout(4000),
     });
-    const body = await response.json().catch(() => ({}));
+    const body: unknown = await response.json().catch(() => ({}));
+    let status = "unknown";
+    if (
+      body &&
+      typeof body === "object" &&
+      "status" in body &&
+      typeof body.status === "string"
+    )
+      status = body.status;
     text(
       "settings-health-status",
-      `${response.status} ${body.status ?? "unknown"} · ${Math.round(performance.now() - started)} ms`,
+      `${response.status} ${status} · ${Math.round(performance.now() - started)} ms`,
     );
   }),
 );
 
-byId("settings-export").addEventListener("click", () =>
+byId<HTMLButtonElement>("settings-export").addEventListener("click", () =>
   act(async () => {
-    const runs = await request("/api/runs");
+    const runs = await request<Run[]>("/api/runs");
     const blob = new Blob([JSON.stringify(runs, null, 2)], {
       type: "application/json",
     });
@@ -501,24 +585,26 @@ byId("settings-export").addEventListener("click", () =>
 );
 
 for (const id of ["pref-motion", "pref-density", "pref-decor"])
-  byId(id).addEventListener("change", (event) => {
-    savePreferences({ [id.replace("pref-", "")]: event.target.value });
+  byId<HTMLSelectElement>(id).addEventListener("change", (event) => {
+    const target = event.target as HTMLSelectElement;
+    savePreferences({ [id.replace("pref-", "")]: target.value });
     paint();
   });
 
-byId("pref-scenario").addEventListener("change", (event) => {
-  savePreferences({ scenario: event.target.value });
-  if (event.target.value) byId("scenario").value = event.target.value;
+byId<HTMLSelectElement>("pref-scenario").addEventListener("change", (event) => {
+  const target = event.target as HTMLSelectElement;
+  savePreferences({ scenario: target.value });
+  if (target.value) byId<HTMLSelectElement>("scenario").value = target.value;
 });
 
 /* ----------------------------------------------------------------- paint */
 
-function paintFacts() {
+function paintFacts(): void {
   text("fact-scenarios", String(Object.keys(scenarios).length || 0));
   text("fact-plan", modeLabel().toLowerCase());
 }
 
-function paint() {
+function paint(): void {
   paintControls();
   paintEvidence();
   paintPlanner();
@@ -527,10 +613,10 @@ function paint() {
   paintSettings();
   if (activeTab === "overview")
     renderOverview(history, selected, scenarios, openRun, locked());
-  if (activeTab === "insights") renderInsights(history, scenarios, locked());
+  if (activeTab === "insights") renderInsights(history, scenarios);
 }
 
-function update(run) {
+function update(run: Run): void {
   const position = history.findIndex(({ id }) => id === run.id);
   history =
     position < 0
@@ -542,21 +628,21 @@ function update(run) {
   paint();
 }
 
-function openRun(run) {
+function openRun(run: Run): void {
   follow(run);
   selectTab("runs");
   byId("report").scrollIntoView({ block: "nearest" });
 }
 
-function follow(run) {
+function follow(run: Run): void {
   stream?.close();
   update(run);
   if (run.status !== "Running" && !run.publishing) return;
   const events = new EventSource(`/api/runs/${run.id}/events`);
   stream = events;
-  events.onmessage = ({ data }) => {
+  events.onmessage = ({ data }: MessageEvent<string>) => {
     if (stream !== events) return;
-    const current = JSON.parse(data);
+    const current = JSON.parse(data) as Run;
     update(current);
     if (current.status !== "Running" && !current.publishing) events.close();
   };
@@ -566,40 +652,41 @@ function follow(run) {
   };
 }
 
-async function act(action) {
+async function act(action: () => Promise<void>): Promise<void> {
   busy = true;
   paintControls();
   try {
     await action();
   } catch (error) {
-    text("status", error.message);
+    text("status", error instanceof Error ? error.message : "Request failed.");
   } finally {
     busy = false;
     paint();
   }
 }
 
-byId("run").addEventListener("click", () =>
+byId<HTMLButtonElement>("run").addEventListener("click", () =>
   act(async () => {
     text("status", "Starting replay…");
     follow(
-      await request("/api/provider/release", {
-        scenario: byId("scenario").value,
+      await request<Run>("/api/provider/release", {
+        scenario: byId<HTMLSelectElement>("scenario").value,
       }),
     );
   }),
 );
-byId("stop").addEventListener("click", () =>
+byId<HTMLButtonElement>("stop").addEventListener("click", () =>
   act(async () => {
-    const id = selected.id;
+    const id = selected?.id;
+    if (!id) return;
     await request(`/api/runs/${id}/stop`, {});
-    if (selected.id === id && selected.status === "Running")
+    if (selected?.id === id && selected.status === "Running")
       text("status", "Stopping replay…");
   }),
 );
 byId("probe").addEventListener("change", paintEvidence);
 byId("history-filter").addEventListener("change", paintHistory);
-byId("copy").addEventListener("click", () =>
+byId<HTMLButtonElement>("copy").addEventListener("click", () =>
   act(async () => {
     if (!selected?.issue) return;
     await navigator.clipboard.writeText(selected.issue.draft);
@@ -609,17 +696,17 @@ byId("copy").addEventListener("click", () =>
 
 /* ------------------------------------------------------------------ boot */
 
-async function connect() {
-  const retry = byId("retry");
+async function connect(): Promise<void> {
+  const retry = byId<HTMLButtonElement>("retry");
   retry.disabled = true;
   setConnection("connecting", "Connecting");
   text("status", "Loading run history.");
   paintPlanner();
   try {
     [history, scenarios, config] = await Promise.all([
-      request("/api/runs"),
-      request("/api/scenarios"),
-      request("/api/runtime"),
+      request<Run[]>("/api/runs"),
+      request<Names>("/api/scenarios"),
+      request<RuntimeConfig>("/api/runtime"),
     ]);
   } catch {
     setConnection("offline", "Runtime unavailable");
@@ -631,22 +718,23 @@ async function connect() {
     return;
   }
   retry.hidden = true;
-  byId("scenario").replaceChildren(
+  byId<HTMLSelectElement>("scenario").replaceChildren(
     ...Object.entries(scenarios).map(([id, label]) => new Option(label, id)),
   );
-  byId("pref-scenario").replaceChildren(
+  byId<HTMLSelectElement>("pref-scenario").replaceChildren(
     new Option("First scenario", ""),
     ...Object.entries(scenarios).map(([id, label]) => new Option(label, id)),
   );
   const preferences = loadPreferences();
-  byId("pref-motion").value =
+  byId<HTMLSelectElement>("pref-motion").value =
     preferences.motion === "reduce" ? "reduce" : "auto";
-  byId("pref-density").value =
+  byId<HTMLSelectElement>("pref-density").value =
     preferences.density === "compact" ? "compact" : "comfortable";
-  byId("pref-decor").value = preferences.decor === "off" ? "off" : "on";
-  byId("pref-scenario").value = preferences.scenario ?? "";
+  byId<HTMLSelectElement>("pref-decor").value =
+    preferences.decor === "off" ? "off" : "on";
+  byId<HTMLSelectElement>("pref-scenario").value = preferences.scenario ?? "";
   if (preferences.scenario && scenarios[preferences.scenario])
-    byId("scenario").value = preferences.scenario;
+    byId<HTMLSelectElement>("scenario").value = preferences.scenario;
   refreshSelects();
   ready = true;
   setConnection("online", "Fixture sandbox");
@@ -654,9 +742,9 @@ async function connect() {
   else paint();
 }
 
-byId("retry").addEventListener("click", connect);
-enhanceSelects();
+byId<HTMLButtonElement>("retry").addEventListener("click", connect);
 if ("scrollRestoration" in window.history)
   window.history.scrollRestoration = "manual";
+enhanceSelects();
 selectTab(window.location.hash.slice(1) || "overview");
 void connect();

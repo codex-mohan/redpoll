@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: redpoll
+    runtime: docker
+    healthCheckPath: /healthz
+    envVars:
+      - key: REDPOLL_PUBLIC_ORIGIN
+        sync: false
+      - key: REDPOLL_PORT
+        value: "4173"
+      - key: REDPOLL_DATA_DIR
+        value: /data
+    disk:
+      name: redpoll-data
+      mountPath: /data
+      sizeGB: 1

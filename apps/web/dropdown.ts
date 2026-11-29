@@ -2,20 +2,25 @@
  * Custom dropdown.
  *
  * Wraps every native `<select>` in a console-styled listbox. The native select
- * stays in the document, visually hidden, because it is the form control that
- * screen readers and tests drive: choosing an option in the custom list writes
- * the value to the select and dispatches a bubbling `change`, so existing
- * listeners keep working without knowing the widget exists.
+ * stays in the document, visually hidden, because it is the value holder:
+ * choosing an option in the custom list writes the value to the select and
+ * dispatches a bubbling `change`, so existing listeners keep working without
+ * knowing the widget exists. The combobox is the accessible control.
  */
 
 let counter = 0;
 
-function sync(select) {
+function sync(select: HTMLSelectElement): void {
   const wrapper = select.nextElementSibling;
-  if (!wrapper?.classList?.contains("dropdown")) return;
-  const trigger = wrapper.querySelector(".dropdown-trigger");
-  const label = trigger.querySelector(".dropdown-label");
-  const menu = wrapper.querySelector(".dropdown-menu");
+  if (
+    !(wrapper instanceof HTMLElement) ||
+    !wrapper.classList.contains("dropdown")
+  )
+    return;
+  const trigger = wrapper.querySelector<HTMLButtonElement>(".dropdown-trigger");
+  const label = trigger?.querySelector<HTMLElement>(".dropdown-label");
+  const menu = wrapper.querySelector<HTMLUListElement>(".dropdown-menu");
+  if (!trigger || !label || !menu) return;
   const current = select.selectedOptions[0];
   label.textContent = current?.textContent?.trim() || "Select";
   trigger.disabled = select.disabled;
@@ -34,13 +39,13 @@ function sync(select) {
   );
 }
 
-function choose(select, value) {
+function choose(select: HTMLSelectElement, value: string): void {
   if (select.value === value) return;
   select.value = value;
   select.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function position(menu, trigger) {
+function place(menu: HTMLUListElement, trigger: HTMLButtonElement): void {
   menu.hidden = false;
   trigger.setAttribute("aria-expanded", "true");
   const rect = menu.getBoundingClientRect();
@@ -48,13 +53,13 @@ function position(menu, trigger) {
   menu.dataset.placement = hitBottom ? "above" : "below";
 }
 
-function enhance(select) {
+function enhance(select: HTMLSelectElement): void {
   if (select.dataset.enhanced) return;
   select.dataset.enhanced = "1";
   select.classList.add("sr-only");
   select.tabIndex = -1;
-  // The combobox below is the single accessible control; the native select
-  // remains only as the value holder and form fallback.
+  // The combobox is the single accessible control; the native select remains
+  // only as the value holder and form fallback.
   select.setAttribute("aria-hidden", "true");
   const id = `dropdown-${++counter}`;
   const wrapper = document.createElement("div");
@@ -67,16 +72,16 @@ function enhance(select) {
   trigger.setAttribute("aria-haspopup", "listbox");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-controls", `${id}-list`);
-  const labelledBy = select.labels?.[0]?.id || select.labels?.[0]?.textContent;
-  if (select.labels?.[0]?.id)
-    trigger.setAttribute("aria-labelledby", select.labels[0].id);
-  else if (labelledBy) trigger.setAttribute("aria-label", labelledBy.trim());
-  const label = document.createElement("span");
-  label.className = "dropdown-label";
+  const label = select.labels?.[0];
+  if (label?.id) trigger.setAttribute("aria-labelledby", label.id);
+  else if (label?.textContent)
+    trigger.setAttribute("aria-label", label.textContent.trim());
+  const text = document.createElement("span");
+  text.className = "dropdown-label";
   const chevron = document.createElement("span");
   chevron.className = "dropdown-chevron";
   chevron.setAttribute("aria-hidden", "true");
-  trigger.append(label, chevron);
+  trigger.append(text, chevron);
   const menu = document.createElement("ul");
   menu.className = "dropdown-menu";
   menu.id = `${id}-list`;
@@ -85,35 +90,35 @@ function enhance(select) {
   wrapper.append(trigger, menu);
   select.after(wrapper);
 
-  const close = (focus) => {
+  const close = (focus: boolean): void => {
     menu.hidden = true;
     delete menu.dataset.placement;
     trigger.setAttribute("aria-expanded", "false");
     if (focus) trigger.focus();
   };
-  const active = () => menu.querySelector('[data-active="true"]');
-  const move = (delta) => {
-    const items = [...menu.children];
+  const active = (): HTMLElement | null =>
+    menu.querySelector<HTMLElement>('[data-active="true"]');
+  const move = (delta: number): void => {
+    const items = Array.from(menu.children) as HTMLElement[];
     if (!items.length) return;
-    const index = Math.max(0, items.indexOf(active()));
+    const index = Math.max(0, items.indexOf(active() as HTMLElement));
     const next = (index + delta + items.length) % items.length;
     for (const item of items) delete item.dataset.active;
     items[next].dataset.active = "true";
     items[next].scrollIntoView({ block: "nearest" });
   };
-  const open = () => {
+  const open = (): void => {
     if (trigger.disabled) return;
     sync(select);
-    position(menu, trigger);
-    const selected = active();
-    if (selected) selected.scrollIntoView({ block: "nearest" });
+    place(menu, trigger);
+    active()?.scrollIntoView({ block: "nearest" });
   };
 
   trigger.addEventListener("click", () => {
     if (menu.hidden) open();
     else close(false);
   });
-  trigger.addEventListener("keydown", (event) => {
+  trigger.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (menu.hidden) open();
@@ -124,7 +129,8 @@ function enhance(select) {
         open();
       } else {
         const item = active();
-        if (item) choose(select, item.dataset.value);
+        if (item?.dataset.value !== undefined)
+          choose(select, item.dataset.value);
         close(true);
       }
     } else if (event.key === "Escape") {
@@ -140,21 +146,31 @@ function enhance(select) {
       move(menu.children.length);
     }
   });
-  menu.addEventListener("click", (event) => {
-    const item = event.target.closest?.('[role="option"]');
-    if (!item) return;
+  menu.addEventListener("click", (event: MouseEvent) => {
+    const target = event.target;
+    const item =
+      target instanceof Element
+        ? target.closest<HTMLElement>('[role="option"]')
+        : null;
+    if (!item?.dataset.value) return;
     choose(select, item.dataset.value);
     close(true);
   });
-  menu.addEventListener("mousemove", (event) => {
-    const item = event.target.closest?.('[role="option"]');
+  menu.addEventListener("mousemove", (event: MouseEvent) => {
+    const target = event.target;
+    const item =
+      target instanceof Element
+        ? target.closest<HTMLElement>('[role="option"]')
+        : null;
     if (!item) return;
-    for (const entry of menu.children) delete entry.dataset.active;
+    for (const entry of Array.from(menu.children) as HTMLElement[])
+      delete entry.dataset.active;
     item.dataset.active = "true";
   });
-  document.addEventListener("pointerdown", (event) => {
+  document.addEventListener("pointerdown", (event: PointerEvent) => {
     if (menu.hidden) return;
-    if (!wrapper.contains(event.target)) close(false);
+    if (event.target instanceof Node && !wrapper.contains(event.target))
+      close(false);
   });
   select.addEventListener("change", () => sync(select));
   new MutationObserver(() => sync(select)).observe(select, {
@@ -166,12 +182,15 @@ function enhance(select) {
   sync(select);
 }
 
-export function enhanceSelects(root = document) {
-  for (const select of root.querySelectorAll("select")) enhance(select);
+export function enhanceSelects(root: ParentNode = document): void {
+  for (const select of root.querySelectorAll<HTMLSelectElement>("select"))
+    enhance(select);
 }
 
 /** Re-reads the native selects after code changes their options or value. */
-export function refreshSelects(root = document) {
-  for (const select of root.querySelectorAll("select[data-enhanced]"))
+export function refreshSelects(root: ParentNode = document): void {
+  for (const select of root.querySelectorAll<HTMLSelectElement>(
+    "select[data-enhanced]",
+  ))
     sync(select);
 }

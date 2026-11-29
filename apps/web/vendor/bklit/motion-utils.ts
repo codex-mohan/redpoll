@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 import type { Transition } from "framer-motion";
 import { DEFAULT_CHART_ENTER_TRANSITION } from "./animation";
 

@@ -74,6 +74,18 @@ The process exits at startup if `REDPOLL_PUBLIC_ORIGIN` is not an exact HTTPS or
 
 Hosted limits: 12 runs per hour per browser session, 30 runs per minute across the instance, four concurrent runs, run records expire after 24 hours. See `apps/runtime/demo-session.ts`.
 
+## One-command deploys (long-lived hosts)
+
+This app needs a process that stays up: SQLite, SSE and the Mastra cron all assume it. These repositories ship the config each host reads, so a deploy is one authenticated command.
+
+| Host    | Command                                | Config read    | Notes                                                                                   |
+| ------- | -------------------------------------- | -------------- | --------------------------------------------------------------------------------------- |
+| Render  | `render deploy --service redpoll`      | `render.yaml`  | Docker runtime, `/healthz` check, 1 GB disk at `/data`; disks need a paid instance type |
+| Railway | `railway up`                           | `railway.json` | Dockerfile build; create the volume at `/data` in the dashboard                         |
+| Fly     | `fly launch --no-deploy && fly deploy` | `fly.toml`     | `fly volumes create redpoll_data --size 1` first                                        |
+
+Set `REDPOLL_PUBLIC_ORIGIN` to the final HTTPS origin on all three, or the runtime starts in loopback mode and rejects the proxy's `Host`. Nothing else is required: no database server, no object storage, no worker.
+
 ## Start a public demo in two minutes
 
 For a live link during judging, without a hosting account:

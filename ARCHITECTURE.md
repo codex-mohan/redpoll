@@ -18,22 +18,24 @@ flowchart TD
 
 ## App structure
 
-| Path                          | Responsibility                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------ |
-| `apps/web/index.html`         | Evidence console markup and bundled design assets                              |
-| `apps/web/console.css`        | Design system: square panels, hairline rules, hatching, responsive breakpoints |
-| `apps/web/runtime.js`         | API calls, live run stream, compare view, history, stop, planner and receipts  |
-| `apps/web/analytics.jsx`      | Metric cards, stage timeline, duration chart, outcome ring and scenario mix    |
-| `apps/web/charts.jsx`         | Bklit-style area and sparkline primitives with focusable plot points           |
-| `apps/cli/redpoll.ts`         | Local runtime commands and direct profile check and watch commands             |
-| `packages/contracts/`         | Bounded JSON HTTP client, OpenAPI field comparison and declarative profiles    |
-| `packages/planner/`           | Bounded planner with failover, Mastra agent and provider configuration         |
-| `packages/github/`            | Repository-scoped issue delivery and durable reconciliation                    |
-| `apps/runtime/server.ts`      | HTTP routes, origin validation, provider probe and SQLite initialization       |
-| `apps/runtime/replay.ts`      | Spec comparison, check selection, cancellation, evidence and issue persistence |
-| `fixtures/provider.ts`        | Versioned HTTP OpenAPI specs and shipment responses                            |
-| `fixtures/shipment-probes.ts` | Legacy and compatible consumer assertions                                      |
-| `tests/replay.test.mjs`       | End-to-end checks for a break, control, cancellation, duplicates and restart   |
+| Path                          | Responsibility                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------- |
+| `apps/web/index.html`         | Evidence console markup and bundled design assets                                |
+| `apps/web/charts.tsx`         | Bklit-style area, sparkline, histogram and bar primitives                        |
+| `apps/web/dropdown.ts`        | Custom combobox that drives the native select                                    |
+| `apps/web/console.css`        | Design system: square panels, hairline rules, hatching, responsive breakpoints   |
+| `apps/web/runtime.ts`         | Tabs, API calls, live run stream, compare view, history, stop, planner, settings |
+| `apps/web/analytics.tsx`      | Overview: metric cards, stage timeline, duration chart                           |
+| `apps/web/insights.tsx`       | Insights: outcome ring, distribution, stage cost, resilience, coverage, mix      |
+| `apps/cli/redpoll.ts`         | Local runtime commands and direct profile check and watch commands               |
+| `packages/contracts/`         | Bounded JSON HTTP client, OpenAPI field comparison and declarative profiles      |
+| `packages/planner/`           | Bounded planner with failover, Mastra agent and provider configuration           |
+| `packages/github/`            | Repository-scoped issue delivery and durable reconciliation                      |
+| `apps/runtime/server.ts`      | HTTP routes, origin validation, provider probe and SQLite initialization         |
+| `apps/runtime/replay.ts`      | Spec comparison, check selection, cancellation, evidence and issue persistence   |
+| `fixtures/provider.ts`        | Versioned HTTP OpenAPI specs and shipment responses                              |
+| `fixtures/shipment-probes.ts` | Legacy and compatible consumer assertions                                        |
+| `tests/replay.test.mjs`       | End-to-end checks for a break, control, cancellation, duplicates and restart     |
 
 ## Behaviors
 

@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 import type { CSSProperties, ReactElement, SVGProps } from "react";
 
 /**

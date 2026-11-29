@@ -1,6 +1,7 @@
 import { area, curveMonotoneX, line } from "d3-shape";
 import { motion, useReducedMotion } from "framer-motion";
 import { useId, useMemo, useState } from "react";
+import type { BarRow, Bucket, Run, SeriesPoint } from "./types.ts";
 import { GridRows } from "./vendor/bklit/grid-lines.tsx";
 
 /**
@@ -9,7 +10,9 @@ import { GridRows } from "./vendor/bklit/grid-lines.tsx";
  * Geometry is expressed in a 0–100 viewBox so the plots stay fluid at any width.
  */
 
-function geometry(values) {
+type Point = [number, number];
+
+function geometry(values: readonly number[]): Point[] {
   const points = values.length > 1 ? values : [0, 0];
   const max = Math.max(...points);
   const min = Math.min(...points);
@@ -20,18 +23,29 @@ function geometry(values) {
   ]);
 }
 
-export function Sparkline({ values, accent = "var(--green)" }) {
+export function Sparkline({
+  values,
+  accent = "var(--green)",
+}: {
+  values: readonly number[];
+  accent?: string;
+}) {
   const reduce = useReducedMotion();
   const gradient = useId().replace(/:/g, "");
   const paths = useMemo(() => {
     const points = geometry(values);
     return {
-      stroke: line().curve(curveMonotoneX)(points) ?? "",
+      stroke:
+        line<Point>()
+          .x((p) => p[0])
+          .y((p) => p[1])
+          .curve(curveMonotoneX)(points) ?? "",
       fill:
-        area()
-          .curve(curveMonotoneX)
+        area<Point>()
+          .x((p) => p[0])
           .y0(100)
-          .y1((point) => point[1])(points) ?? "",
+          .y1((p) => p[1])
+          .curve(curveMonotoneX)(points) ?? "",
     };
   }, [values]);
   return (
@@ -69,7 +83,7 @@ export function Sparkline({ values, accent = "var(--green)" }) {
   );
 }
 
-function ceiling(value) {
+function ceiling(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 1;
   const magnitude = 10 ** Math.floor(Math.log10(value));
   return Math.ceil(value / magnitude) * magnitude;
@@ -88,31 +102,46 @@ export function AreaChart({
   ariaLabel,
   accent = "var(--amber)",
   marker,
+}: {
+  series: readonly SeriesPoint[];
+  format: (value: number) => string;
+  selectedId?: string;
+  onSelect: (run: Run) => void;
+  locked: boolean;
+  ariaLabel: string;
+  accent?: string;
+  marker?: number;
 }) {
   const reduce = useReducedMotion();
   const gradient = useId().replace(/:/g, "");
-  const [hovered, setHovered] = useState();
+  const [hovered, setHovered] = useState<string>();
   const data = series;
   const count = data.length;
   const scale = ceiling(Math.max(0, ...data.map(({ value }) => value)));
   const ticks = [scale, scale / 2, 0];
-  const position = (index) => (count <= 1 ? 50 : (index / (count - 1)) * 100);
-  const height = (value) => 100 - (value / scale) * 100;
+  const position = (index: number) =>
+    count <= 1 ? 50 : (index / (count - 1)) * 100;
+  const height = (value: number) => 100 - (value / scale) * 100;
   const paths = useMemo(() => {
-    const points = data.map(({ value }, index) => [
+    const points: Point[] = data.map(({ value }, index) => [
       count <= 1 ? 50 : (index / (count - 1)) * 100,
       100 - (value / scale) * 100,
     ]);
     return {
-      stroke: line().curve(curveMonotoneX)(points) ?? "",
+      stroke:
+        line<Point>()
+          .x((p) => p[0])
+          .y((p) => p[1])
+          .curve(curveMonotoneX)(points) ?? "",
       fill:
-        area()
-          .curve(curveMonotoneX)
+        area<Point>()
+          .x((p) => p[0])
           .y0(100)
-          .y1((point) => point[1])(points) ?? "",
+          .y1((p) => p[1])
+          .curve(curveMonotoneX)(points) ?? "",
     };
   }, [data, count, scale]);
-  const gridScale = Object.assign((value) => height(value), {
+  const gridScale = Object.assign((value: number) => height(value), {
     domain: () => ticks,
   });
   const active =
@@ -122,7 +151,7 @@ export function AreaChart({
     <fieldset
       className="trend"
       aria-label={ariaLabel}
-      style={{ "--series": accent }}
+      style={{ "--series": accent } as React.CSSProperties}
     >
       <div className="trend-plot">
         <div className="trend-scale" aria-hidden="true">
@@ -166,9 +195,9 @@ export function AreaChart({
             {count === 1 ? (
               <motion.rect
                 x={48.6}
-                y={height(data[0].value)}
+                y={height(data[0]?.value ?? 0)}
                 width={2.8}
-                height={100 - height(data[0].value)}
+                height={100 - height(data[0]?.value ?? 0)}
                 fill="var(--series)"
                 initial={reduce ? false : { scaleY: 0 }}
                 animate={{ scaleY: 1 }}
@@ -192,7 +221,7 @@ export function AreaChart({
             <motion.button
               key={id}
               type="button"
-              className={`trend-point ${run ? "" : "muted"}`}
+              className="trend-point"
               style={{
                 left: `${position(index)}%`,
                 top: `${height(value)}%`,
@@ -247,7 +276,13 @@ export function AreaChart({
  * Vertical histogram over labelled buckets. Real counts, no smoothing, so a
  * distribution cannot be mistaken for a trend.
  */
-export function Histogram({ buckets, ariaLabel }) {
+export function Histogram({
+  buckets,
+  ariaLabel,
+}: {
+  buckets: readonly Bucket[];
+  ariaLabel: string;
+}) {
   const reduce = useReducedMotion();
   const max = Math.max(1, ...buckets.map(({ value }) => value));
   return (
@@ -278,13 +313,21 @@ export function Histogram({ buckets, ariaLabel }) {
  * Horizontal ranked bars. Used for stage timings and pass rates, where the
  * label matters more than the axis.
  */
-export function BarRows({ rows, format, ariaLabel }) {
+export function BarRows({
+  rows,
+  format,
+  ariaLabel,
+}: {
+  rows: readonly BarRow[];
+  format: (value: number) => string;
+  ariaLabel: string;
+}) {
   const reduce = useReducedMotion();
   const max = Math.max(1, ...rows.map(({ value }) => value));
   return (
     <ul className="bars" aria-label={ariaLabel}>
       {rows.map(({ id, label, value, detail, tone: rowTone }, index) => (
-        <li key={id} className={rowTone ?? ""}>
+        <li key={id} className={rowTone}>
           <div className="bar-head">
             <span>{label}</span>
             <b>{format(value)}</b>

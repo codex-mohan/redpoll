@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 /**
  * Dependency-free polar helpers shared by the ring and radial charts.
  * Angles are radians, 0 at 12 o'clock, increasing clockwise (the d3 / visx

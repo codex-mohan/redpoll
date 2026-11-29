@@ -8,10 +8,13 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "types": ["node"],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "jsx": "react-jsx"
   },
   "include": [
     "apps/**/*.ts",
+    "apps/**/*.tsx",
     "packages/**/*.ts",
     "fixtures/**/*.ts",
     "playwright.config.ts",

@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 import { arc } from "d3-shape";
 
 interface ArcDatum {

@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 import type { Transition } from "framer-motion";
 
 /** Default clip-reveal easing for cartesian charts. */

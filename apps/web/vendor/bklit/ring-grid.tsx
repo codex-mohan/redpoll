@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 "use client";
 
 import { m, useReducedMotion } from "framer-motion";

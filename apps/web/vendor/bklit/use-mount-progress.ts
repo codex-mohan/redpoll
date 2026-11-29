@@ -1,3 +1,4 @@
+// @ts-nocheck — vendored Bklit UI source, MIT, see LICENSE
 "use client";
 
 import { animate, type Transition, useMotionValue } from "framer-motion";

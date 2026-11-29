@@ -1,15 +1,10 @@
 import { MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { useMemo } from "react";
-import { BarRows, Histogram } from "./charts.jsx";
-import {
-  duration,
-  elapsed,
-  median,
-  metrics,
-  statuses,
-  tone,
-} from "./metrics.js";
-import { mount } from "./mount.js";
+import { BarRows, Histogram } from "./charts.tsx";
+import { duration, elapsed, median, metrics, statuses } from "./metrics.ts";
+import { mount } from "./mount.ts";
+import { motionMode } from "./prefs.ts";
+import type { BarRow, Bucket, Names, Run, StatusTone } from "./types.ts";
 import { Ring } from "./vendor/bklit/ring.tsx";
 import { RingChart } from "./vendor/bklit/ring-chart.tsx";
 
@@ -18,11 +13,18 @@ import { RingChart } from "./vendor/bklit/ring-chart.tsx";
  * operator would otherwise have to read twenty traces to answer.
  */
 
-function Headline({ recent }) {
+type HeadlineItem = {
+  label: string;
+  value: string;
+  note: string;
+  accent: string;
+};
+
+function Headline({ recent }: { recent: readonly Run[] }) {
   const reduce = useReducedMotion();
   const data = useMemo(() => metrics(recent), [recent]);
   const reused = recent.filter(({ issue }) => issue?.reused).length;
-  const items = [
+  const items: HeadlineItem[] = [
     {
       label: "Verification rate",
       value: data.rate === undefined ? "—" : `${data.rate}%`,
@@ -68,7 +70,7 @@ function Headline({ recent }) {
   );
 }
 
-function OutcomeRing({ recent }) {
+function OutcomeRing({ recent }: { recent: readonly Run[] }) {
   const reduce = useReducedMotion();
   const counts = statuses.map(([status, label, style, color]) => ({
     label,
@@ -143,12 +145,15 @@ const buckets = [
   { label: "≥ 1s", min: 1000, max: Number.POSITIVE_INFINITY },
 ];
 
-function LatencyDistribution({ recent }) {
+function LatencyDistribution({ recent }: { recent: readonly Run[] }) {
   const values = useMemo(
-    () => recent.map(elapsed).filter((value) => value !== undefined),
+    () =>
+      recent
+        .map(elapsed)
+        .filter((value): value is number => value !== undefined),
     [recent],
   );
-  const data = buckets.map(({ label, min, max }) => ({
+  const data: Bucket[] = buckets.map(({ label, min, max }) => ({
     label,
     value: values.filter((value) => value >= min && value < max).length,
   }));
@@ -177,11 +182,11 @@ function LatencyDistribution({ recent }) {
   );
 }
 
-function StageTimings({ recent }) {
-  const rows = useMemo(() => {
-    const totals = {};
+function StageTimings({ recent }: { recent: readonly Run[] }) {
+  const rows: BarRow[] = useMemo(() => {
+    const totals: Record<string, number[]> = {};
     for (const run of recent) {
-      let previous = Date.parse(run.events[0]?.at);
+      let previous = Date.parse(run.events[0]?.at ?? "");
       for (const entry of run.events) {
         const at = Date.parse(entry.at);
         if (!Number.isFinite(at) || !Number.isFinite(previous)) continue;
@@ -195,13 +200,14 @@ function StageTimings({ recent }) {
         }
       }
     }
-    return [
+    const labels: Array<[string, string]> = [
       ["compare", "Compare specs"],
       ["plan", "Rank checks"],
       ["before", "Replay previous"],
       ["after", "Replay current"],
       ["verdict", "Record verdict"],
-    ].map(([id, label]) => {
+    ];
+    return labels.map(([id, label]) => {
       const values = totals[id] ?? [];
       return {
         id,
@@ -234,11 +240,18 @@ function StageTimings({ recent }) {
   );
 }
 
-function ConsumerResilience({ recent }) {
+type ProbeHistory = {
+  id: string;
+  name: string;
+  before: boolean[];
+  after: boolean[];
+};
+
+function ConsumerResilience({ recent }: { recent: readonly Run[] }) {
   const probes = useMemo(() => {
-    const byId = {};
+    const byId: Record<string, ProbeHistory> = {};
     for (const run of recent) {
-      for (const probe of run.probes ?? []) {
+      for (const probe of run.probes) {
         byId[probe.id] ??= {
           id: probe.id,
           name: probe.name,
@@ -251,7 +264,7 @@ function ConsumerResilience({ recent }) {
     }
     return Object.values(byId);
   }, [recent]);
-  const rate = (values) =>
+  const rate = (values: readonly boolean[]) =>
     values.length
       ? Math.round((values.filter(Boolean).length / values.length) * 100)
       : 0;
@@ -273,7 +286,9 @@ function ConsumerResilience({ recent }) {
               label: name,
               value: rate(after),
               detail: `previous ${rate(before)}% · current ${rate(after)}% across ${after.length} replays`,
-              tone: rate(after) < rate(before) ? "tone-break" : "tone-pass",
+              tone: (rate(after) < rate(before)
+                ? "tone-break"
+                : "tone-pass") as StatusTone,
             }))}
           />
         ) : (
@@ -286,9 +301,21 @@ function ConsumerResilience({ recent }) {
   );
 }
 
-function ScenarioOutcomes({ recent, names }) {
-  const groups = useMemo(() => {
-    const byScenario = {};
+type ScenarioGroup = {
+  scenario: string;
+  total: number;
+  parts: Array<{ status: string; label: string; style: string; value: number }>;
+};
+
+function ScenarioOutcomes({
+  recent,
+  names,
+}: {
+  recent: readonly Run[];
+  names: Names;
+}) {
+  const groups: ScenarioGroup[] = useMemo(() => {
+    const byScenario: Record<string, Run[]> = {};
     for (const run of recent) {
       byScenario[run.scenario] ??= [];
       byScenario[run.scenario].push(run);
@@ -351,17 +378,18 @@ function ScenarioOutcomes({ recent, names }) {
   );
 }
 
-function PlannerMix({ recent }) {
+function PlannerMix({ recent }: { recent: readonly Run[] }) {
   const sources = useMemo(() => {
     const planned = recent.filter(({ plan }) => plan);
     const counts = {
       model: planned.filter(
-        ({ plan }) => plan.source === "model" && !plan.cached,
+        ({ plan }) => plan?.source === "model" && !plan.cached,
       ).length,
-      cached: planned.filter(({ plan }) => plan.cached).length,
-      fallback: planned.filter(({ plan }) => plan.source === "fallback").length,
+      cached: planned.filter(({ plan }) => plan?.cached).length,
+      fallback: planned.filter(({ plan }) => plan?.source === "fallback")
+        .length,
       deterministic: planned.filter(
-        ({ plan }) => plan.source === "deterministic",
+        ({ plan }) => plan?.source === "deterministic",
       ).length,
     };
     const total = Math.max(1, planned.length);
@@ -376,7 +404,7 @@ function PlannerMix({ recent }) {
     key,
     label,
     color,
-    value: sources.counts[key],
+    value: sources.counts[key as keyof typeof sources.counts],
   }));
   return (
     <section
@@ -419,11 +447,10 @@ function PlannerMix({ recent }) {
   );
 }
 
-export function renderInsights(recent, names, locked) {
-  void locked;
+export function renderInsights(recent: readonly Run[], names: Names): void {
   mount(
     "insights",
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={motionMode()}>
       <div className="insights">
         <Headline recent={recent} />
         <div className="insights-grid">
@@ -431,7 +458,7 @@ export function renderInsights(recent, names, locked) {
           <LatencyDistribution recent={recent} />
           <StageTimings recent={recent} />
           <ConsumerResilience recent={recent} />
-          <ScenarioOutcomes recent={recent} names={names} />
+          <ScenarioOutcomes names={names} recent={recent} />
           <PlannerMix recent={recent} />
         </div>
       </div>

@@ -17,12 +17,15 @@
     "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm test:e2e",
     "check": "biome check .",
     "format": "biome format --write .",
-    "build:web": "esbuild apps/web/runtime.js --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js"
+    "build:web": "esbuild apps/web/runtime.ts --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@playwright/test": "1.61.0",
+    "@types/d3-shape": "^3.2.0",
     "@types/node": "24.13.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },
