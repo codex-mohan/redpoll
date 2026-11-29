@@ -97,7 +97,7 @@ test("dashboard charts read replay history and open the selected evidence", asyn
   await openTab(page, "Overview");
   await expect(passBar).toHaveAttribute("aria-pressed", "true");
   await openTab(page, "Runs");
-  await page.getByLabel("Filter runs").selectOption("Break verified");
+  await page.locator("#history-filter").selectOption("Break verified");
   await page.locator("#history button").click();
   await expect(page.locator("#verdict")).toHaveText("Break verified");
   expect(
@@ -107,7 +107,7 @@ test("dashboard charts read replay history and open the selected evidence", asyn
   ).toBe(true);
   await page.getByText("Compare API responses", { exact: true }).click();
   await expect(page.locator("#after-label")).toHaveText("FAIL");
-  await page.getByLabel("Consumer check").selectOption("compatible");
+  await page.locator("#probe").selectOption("compatible");
   await expect(page.locator("#after-label")).toHaveText("PASS");
   await expect(
     page.getByRole("link", { name: "Download evidence JSON" }),

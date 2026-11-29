@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 async function run(page: Page, scenario: string) {
-  await page.getByLabel("Provider scenario").selectOption(scenario);
+  await page.locator("#scenario").selectOption(scenario);
   await page.getByRole("button", { name: "Run replay" }).click();
 }
 
@@ -41,7 +41,7 @@ test("compare, export and reopen a verified regression", async ({ page }) => {
 
   await page.getByText("Compare API responses", { exact: true }).click();
   await expect(page.locator("#after-label")).toHaveText("FAIL");
-  await page.getByLabel("Consumer check").selectOption("compatible");
+  await page.locator("#probe").selectOption("compatible");
   await expect(page.locator("#after-label")).toHaveText("PASS");
   await expect(
     page.getByRole("link", { name: "Read consumer source" }),
@@ -86,7 +86,7 @@ test("compare, export and reopen a verified regression", async ({ page }) => {
   await page.reload();
   await expect(page.locator("#verdict")).toHaveText("No break");
   await openTab(page, "Runs");
-  await page.getByLabel("Filter runs").selectOption("Break verified");
+  await page.locator("#history-filter").selectOption("Break verified");
   await expect(page.locator("#history button")).toHaveCount(2);
   await page.locator("#history button").last().click();
   await expect(page.locator("#verdict")).toHaveText("Break verified");
@@ -146,7 +146,7 @@ test("tabs separate the views, follow keyboard and persist preferences", async (
   await expect(page.locator("#settings-runtime")).toContainText("Retention");
   await expect(page.locator("#settings-runtime")).toContainText("Hosted mode");
 
-  const select = page.getByLabel("Density");
+  const select = page.locator("#pref-density");
   await select.selectOption("compact");
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
   await page.reload();
@@ -156,6 +156,28 @@ test("tabs separate the views, follow keyboard and persist preferences", async (
 
   await tab("Overview").click();
   await expect(page.getByRole("button", { name: "Run replay" })).toBeVisible();
+});
+
+test("the custom dropdown drives the native control by keyboard", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const trigger = page.getByRole("combobox", { name: "Provider scenario" });
+  await trigger.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#scenario")).toHaveValue("handled");
+  await expect(trigger).toContainText("Additive change");
+
+  await trigger.click();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toBeHidden();
+  await expect(page.locator("#scenario")).toHaveValue("handled");
 });
 
 test("stop an active replay and recover from a provider outage", async ({

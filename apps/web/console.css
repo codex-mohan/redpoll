@@ -310,9 +310,11 @@ pre {
   margin: 0 0 12px;
 }
 .hero h1 {
-  font-size: clamp(2.1rem, 4vw, 3.1rem);
-  line-height: 1.02;
-  letter-spacing: -0.045em;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: clamp(1.9rem, 3.4vw, 2.75rem);
+  line-height: 1.04;
+  letter-spacing: -0.05em;
   margin: 0;
 }
 .hero-copy {
@@ -388,6 +390,92 @@ pre {
 }
 .runner button {
   white-space: nowrap;
+}
+.dropdown {
+  position: relative;
+  min-width: 0;
+}
+.dropdown-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  background: #23231e;
+  border: 1px solid #4c4a3f;
+  color: var(--ink);
+  font: 0.86rem var(--mono);
+  text-align: left;
+}
+.dropdown-trigger:where(:hover:enabled) {
+  background: #2c2b24;
+}
+.dropdown-trigger[aria-expanded="true"] {
+  border-color: var(--amber);
+  background: #2b2a22;
+}
+.dropdown-trigger:where(:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+.dropdown-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropdown-chevron {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--muted);
+  transition: transform 0.15s ease;
+}
+.dropdown-trigger[aria-expanded="true"] .dropdown-chevron {
+  transform: rotate(180deg);
+  border-top-color: var(--amber);
+}
+.dropdown-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 264px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  background: #1c1c19;
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 30px rgb(0 0 0 / 0.45);
+}
+.dropdown-menu[data-placement="above"] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.dropdown-menu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  font: 0.8rem var(--mono);
+  cursor: pointer;
+}
+.dropdown-menu li:where([data-active="true"]) {
+  background: #2b2a22;
+}
+.dropdown-menu li:where([aria-selected="true"]) {
+  color: var(--amber);
+}
+.dropdown-menu li:where([aria-selected="true"])::after {
+  content: "▸";
+  color: var(--amber);
+  font-size: 0.7rem;
 }
 .runner-status {
   display: flex;
@@ -512,10 +600,18 @@ pre {
   padding: 15px 18px;
   border-bottom: 1px solid var(--line);
 }
+h2,
+.panel-heading h2,
 .pipeline-heading h2 {
-  font-size: 1.02rem;
-  letter-spacing: -0.015em;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 0.96rem;
+  letter-spacing: -0.01em;
   margin: 0;
+}
+.brand {
+  font-family: var(--mono);
+  letter-spacing: -0.04em;
 }
 .pipeline-heading p {
   color: var(--muted);
@@ -796,15 +892,25 @@ body:not([data-tab="overview"]) #status {
   font: 700 0.8rem var(--mono);
 }
 .hist-track {
+  position: relative;
   display: flex;
   align-items: flex-end;
+  justify-content: center;
   width: 100%;
-  height: 118px;
-  background: linear-gradient(var(--line-soft), transparent);
+  height: 132px;
+  background: none;
+}
+.hist-track::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--line-soft);
 }
 .hist-track i {
+  position: relative;
   display: block;
-  width: 100%;
+  width: 16px;
   height: 100%;
   background: var(--amber);
 }
@@ -833,7 +939,7 @@ body:not([data-tab="overview"]) #status {
 }
 .bar-track {
   display: block;
-  height: 6px;
+  height: 4px;
   background: var(--line-soft);
 }
 .bar-track i {
@@ -929,6 +1035,19 @@ body:not([data-tab="overview"]) #status {
   min-width: 132px;
   min-height: 34px;
   padding: 4px 10px;
+}
+.setting-row .dropdown {
+  flex: none;
+  width: 190px;
+}
+.setting-row .dropdown-trigger {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+}
+.history-body .dropdown,
+.probe-controls .dropdown {
+  width: 100%;
 }
 .settings-note {
   margin-top: 12px;
@@ -1878,6 +1997,9 @@ td {
   }
   .setting-row select,
   .setting-row button {
+    width: 100%;
+  }
+  .setting-row .dropdown {
     width: 100%;
   }
   .stage-grid {

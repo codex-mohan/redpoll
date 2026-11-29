@@ -1,4 +1,5 @@
 import { renderOverview } from "./analytics.jsx";
+import { enhanceSelects, refreshSelects } from "./dropdown.js";
 import { renderInsights } from "./insights.jsx";
 import { elapsed, tone } from "./metrics.js";
 import { loadPreferences, savePreferences } from "./prefs.js";
@@ -646,6 +647,7 @@ async function connect() {
   byId("pref-scenario").value = preferences.scenario ?? "";
   if (preferences.scenario && scenarios[preferences.scenario])
     byId("scenario").value = preferences.scenario;
+  refreshSelects();
   ready = true;
   setConnection("online", "Fixture sandbox");
   if (history.length) follow(history[0]);
@@ -653,6 +655,7 @@ async function connect() {
 }
 
 byId("retry").addEventListener("click", connect);
+enhanceSelects();
 if ("scrollRestoration" in window.history)
   window.history.scrollRestoration = "manual";
 selectTab(window.location.hash.slice(1) || "overview");
