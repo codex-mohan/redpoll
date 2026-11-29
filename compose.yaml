@@ -1,0 +1,23 @@
+services:
+  redpoll:
+    build: .
+    ports:
+      - "127.0.0.1:4173:4173"
+    environment:
+      REDPOLL_PUBLIC_ORIGIN: http://127.0.0.1:4173
+    volumes:
+      - redpoll-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4173/healthz').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+volumes:
+  redpoll-data:

@@ -1,0 +1,16 @@
+export type Shipment = Record<string, unknown>;
+
+export const probes = [
+  {
+    id: "legacy",
+    name: "Legacy shipment consumer",
+    expression: "shipment.state",
+    read: (shipment: Shipment) => shipment.state,
+  },
+  {
+    id: "compatible",
+    name: "Compatible shipment consumer",
+    expression: "shipment.status ?? shipment.state",
+    read: (shipment: Shipment) => shipment.status ?? shipment.state,
+  },
+] as const;

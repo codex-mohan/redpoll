@@ -1,0 +1,184 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export type Issue = { id: string; title: string; draft: string };
+export type DeliveryResult =
+  | { state: "delivered"; url: string; number: number; reused: boolean }
+  | { state: "pending"; detail: string };
+
+export function githubConfig(
+  env: NodeJS.ProcessEnv,
+): { repo: string; token: string; mode: "manual" | "auto" } | undefined {
+  const repo = env.REDPOLL_GITHUB_REPO?.trim();
+  const mode = env.REDPOLL_GITHUB_MODE ?? "manual";
+  const token = env.REDPOLL_GITHUB_TOKEN?.trim();
+  if (mode !== "manual" && mode !== "auto")
+    throw new Error("GitHub mode must be manual or auto.");
+  if (!repo && !token && mode === "manual") return;
+  if (
+    !repo ||
+    !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo) ||
+    /\/(?:\.|\.\.)$/.test(repo) ||
+    !token
+  ) {
+    throw new Error(
+      "Set REDPOLL_GITHUB_REPO to owner/repo and REDPOLL_GITHUB_TOKEN.",
+    );
+  }
+  return { repo: repo.toLowerCase(), token, mode };
+}
+
+export function createGitHubDelivery(
+  database: DatabaseSync,
+  settings: NonNullable<ReturnType<typeof githubConfig>>,
+  request: typeof fetch = fetch,
+) {
+  const { repo, token } = settings;
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS github_deliveries (
+      repo TEXT NOT NULL, issue TEXT NOT NULL, url TEXT, number INTEGER,
+      PRIMARY KEY (repo, issue)
+    );
+  `);
+  const select = database.prepare(
+    "SELECT url, number FROM github_deliveries WHERE repo = ? AND issue = ?",
+  );
+  const reserve = database.prepare(
+    "INSERT OR IGNORE INTO github_deliveries (repo, issue) VALUES (?, ?)",
+  );
+  const save = database.prepare(
+    "UPDATE github_deliveries SET url = ?, number = ? WHERE repo = ? AND issue = ?",
+  );
+  const release = database.prepare(
+    "DELETE FROM github_deliveries WHERE repo = ? AND issue = ? AND url IS NULL",
+  );
+  const queued = new Map<string, Promise<DeliveryResult>>();
+  const endpoint = `https://api.github.com/repos/${repo}/issues`;
+  const headers = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const pending = (): DeliveryResult => ({
+    state: "pending",
+    detail:
+      "GitHub may have accepted the issue. Run publish again to reconcile without a second create.",
+  });
+  const marker = (id: string) => `<!-- redpoll:${id} -->`;
+  const draft = (issue: Issue) => ({
+    repo,
+    title: issue.title,
+    body: `${issue.draft}\n\n${marker(issue.id)}`,
+  });
+
+  function receipt(value: unknown) {
+    const entry = value as {
+      number?: unknown;
+      html_url?: unknown;
+      pull_request?: unknown;
+    };
+    if (
+      !entry ||
+      entry.pull_request ||
+      typeof entry.number !== "number" ||
+      !Number.isSafeInteger(entry.number) ||
+      entry.number <= 0 ||
+      typeof entry.html_url !== "string" ||
+      entry.html_url.toLowerCase() !==
+        `https://github.com/${repo}/issues/${entry.number}`
+    )
+      return;
+    return { url: entry.html_url, number: entry.number };
+  }
+
+  async function find(id: string) {
+    for (let page = 1; page <= 5; page++) {
+      const response = await request(
+        `${endpoint}?state=all&per_page=100&page=${page}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(5000),
+          redirect: "error",
+        },
+      );
+      if (response.status !== 200)
+        throw new Error(
+          `GitHub issue lookup returned HTTP ${response.status}.`,
+        );
+      const entries: { body?: unknown }[] = await response.json();
+      if (!Array.isArray(entries))
+        throw new Error("GitHub returned an unexpected issue list.");
+      for (const entry of entries) {
+        if (
+          entry &&
+          typeof entry.body === "string" &&
+          entry.body.includes(marker(id))
+        ) {
+          const matched = receipt(entry);
+          if (matched) return matched;
+        }
+      }
+      if (
+        entries.length < 100 ||
+        !/rel="next"/.test(response.headers.get("link") ?? "")
+      )
+        return;
+    }
+    throw new Error("GitHub issue lookup reached its 500-issue scan limit.");
+  }
+
+  async function deliver(issue: Issue): Promise<DeliveryResult> {
+    const saved = select.get(repo, issue.id);
+    if (typeof saved?.url === "string" && typeof saved.number === "number") {
+      return {
+        state: "delivered",
+        url: saved.url,
+        number: saved.number,
+        reused: true,
+      };
+    }
+    const existing = await find(issue.id);
+    if (existing) {
+      reserve.run(repo, issue.id);
+      save.run(existing.url, existing.number, repo, issue.id);
+      return { state: "delivered", ...existing, reused: true };
+    }
+    if (saved || reserve.run(repo, issue.id).changes === 0) return pending();
+
+    let response: Response;
+    try {
+      const { title, body } = draft(issue);
+      response = await request(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title, body }),
+        signal: AbortSignal.timeout(8000),
+        redirect: "error",
+      });
+    } catch {
+      return pending();
+    }
+    if ([401, 403, 404, 410, 422, 429].includes(response.status)) {
+      release.run(repo, issue.id);
+      throw new Error(
+        `GitHub rejected issue creation with HTTP ${response.status}.`,
+      );
+    }
+    if (response.status !== 201) return pending();
+    const created = receipt(await response.json().catch(() => null));
+    if (!created) return pending();
+    save.run(created.url, created.number, repo, issue.id);
+    return { state: "delivered", ...created, reused: false };
+  }
+
+  return {
+    draft,
+    publish(issue: Issue) {
+      const inFlight = queued.get(issue.id);
+      if (inFlight) return inFlight;
+      const result = deliver(issue).finally(() => queued.delete(issue.id));
+      queued.set(issue.id, result);
+      return result;
+    },
+  };
+}

@@ -1,0 +1,25 @@
+{
+  "files": {
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/.redpoll",
+      "!**/test-results",
+      "!**/playwright-report",
+      "!**/dist",
+      "!**/vendor",
+      "!**/.redpoll-offline-stage"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space"
+  },
+  "linter": {
+    "enabled": true
+  },
+  "html": {
+    "formatter": {
+      "enabled": true
+    }
+  }
+}

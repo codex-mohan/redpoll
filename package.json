@@ -1,0 +1,44 @@
+{
+  "name": "redpoll",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.24.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "redpoll": "node apps/cli/redpoll.ts",
+    "demo": "pnpm build:web && node --env-file-if-exists=.env apps/runtime/server.ts",
+    "dev": "pnpm demo",
+    "test": "pnpm build:web && node --test tests/*.test.mjs",
+    "test:e2e": "pnpm build:web && node node_modules/@playwright/test/cli.js test",
+    "trap-pack": "node --test tests/trap-pack.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm test:e2e",
+    "check": "biome check .",
+    "format": "biome format --write .",
+    "build:web": "esbuild apps/web/runtime.js --bundle --format=iife --jsx=automatic --minify --outfile=apps/web/dist/runtime.js"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.61.0",
+    "@types/node": "24.13.3",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "@mastra/schema-compat": "1.3.14",
+      "jose": "6.2.12"
+    }
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.62",
+    "@mastra/core": "1.78.0",
+    "d3-shape": "3.2.0",
+    "framer-motion": "12.42.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "zod": "4.6.5"
+  }
+}

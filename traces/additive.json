@@ -1,0 +1,87 @@
+{
+  "id": "ec9a0891-0f61-48bd-931d-9ed41bb7738e",
+  "scenario": "handled",
+  "revision": "b5bb7a32bcb91658e156c875ef5d2522a300359104edbcf93c59f2685371493d",
+  "status": "No break",
+  "events": [
+    {
+      "at": "2026-11-28T22:38:25.851Z",
+      "message": "Provider release event received for handled."
+    },
+    {
+      "at": "2026-11-28T22:38:25.864Z",
+      "message": "Compared provider OpenAPI snapshots. Removed: none. Added: carrier."
+    },
+    {
+      "at": "2026-11-28T22:38:25.866Z",
+      "message": "Planning checks for GET /shipments/{id}."
+    },
+    {
+      "at": "2026-11-28T22:38:25.867Z",
+      "message": "Probe order: legacy, compatible. Planner: deterministic, 0 ms."
+    },
+    {
+      "at": "2026-11-28T22:38:25.875Z",
+      "message": "Replayed both consumer checks against the previous API over HTTP."
+    },
+    {
+      "at": "2026-11-28T22:38:25.881Z",
+      "message": "Replayed both consumer checks against the current API over HTTP."
+    },
+    {
+      "at": "2026-11-28T22:38:25.883Z",
+      "message": "Both checks passed. No issue created."
+    }
+  ],
+  "probes": [
+    {
+      "id": "legacy",
+      "name": "Legacy shipment consumer",
+      "source": "fixtures/shipment-probes.ts:8 · shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      },
+      "after": {
+        "payload": {
+          "state": "in_transit",
+          "carrier": "demonstration"
+        },
+        "actual": "in_transit",
+        "passed": true
+      }
+    },
+    {
+      "id": "compatible",
+      "name": "Compatible shipment consumer",
+      "source": "fixtures/shipment-probes.ts:14 · shipment.status ?? shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      },
+      "after": {
+        "payload": {
+          "state": "in_transit",
+          "carrier": "demonstration"
+        },
+        "actual": "in_transit",
+        "passed": true
+      }
+    }
+  ],
+  "changes": {
+    "removed": [],
+    "added": ["carrier"]
+  },
+  "plan": {
+    "source": "deterministic",
+    "order": ["legacy", "compatible"],
+    "durationMs": 0
+  }
+}

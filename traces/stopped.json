@@ -1,0 +1,67 @@
+{
+  "id": "b476bea0-4d60-4a6f-94c2-7b5f0605f40d",
+  "scenario": "delayed",
+  "revision": "b5bb7a32bcb91658e156c875ef5d2522a300359104edbcf93c59f2685371493d",
+  "status": "Stopped",
+  "events": [
+    {
+      "at": "2026-11-28T22:38:25.940Z",
+      "message": "Provider release event received for delayed."
+    },
+    {
+      "at": "2026-11-28T22:38:25.950Z",
+      "message": "Compared provider OpenAPI snapshots. Removed: state. Added: status."
+    },
+    {
+      "at": "2026-11-28T22:38:25.952Z",
+      "message": "Planning checks for GET /shipments/{id}."
+    },
+    {
+      "at": "2026-11-28T22:38:25.953Z",
+      "message": "Probe order: legacy, compatible. Planner: deterministic, 0 ms."
+    },
+    {
+      "at": "2026-11-28T22:38:25.958Z",
+      "message": "Replayed both consumer checks against the previous API over HTTP."
+    },
+    {
+      "at": "2026-11-28T22:38:25.996Z",
+      "message": "Run cancelled before issue creation."
+    }
+  ],
+  "probes": [
+    {
+      "id": "legacy",
+      "name": "Legacy shipment consumer",
+      "source": "fixtures/shipment-probes.ts:8 · shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      }
+    },
+    {
+      "id": "compatible",
+      "name": "Compatible shipment consumer",
+      "source": "fixtures/shipment-probes.ts:14 · shipment.status ?? shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      }
+    }
+  ],
+  "changes": {
+    "removed": ["state"],
+    "added": ["status"]
+  },
+  "plan": {
+    "source": "deterministic",
+    "order": ["legacy", "compatible"],
+    "durationMs": 0
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Shipment integration",
+  "operation": "/shipments/{id}",
+  "previous": {
+    "spec": "http://127.0.0.1:4180/previous/openapi.json",
+    "request": "http://127.0.0.1:4180/previous/shipments/demo"
+  },
+  "current": {
+    "spec": "http://127.0.0.1:4180/removed/openapi.json",
+    "request": "http://127.0.0.1:4180/removed/shipments/demo"
+  },
+  "checks": [
+    {
+      "name": "Legacy consumer",
+      "fields": ["state"],
+      "equals": "in_transit"
+    },
+    {
+      "name": "Compatible consumer",
+      "fields": ["status", "state"],
+      "equals": "in_transit"
+    }
+  ]
+}

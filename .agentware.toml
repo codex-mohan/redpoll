@@ -1,0 +1,2 @@
+track = "Developer Workflow"
+pitch = "Redpoll verifies which consumers break after an upstream API change and files one GitHub issue with before-and-after replay evidence."

@@ -1,0 +1,12 @@
+*
+!package.json
+!pnpm-lock.yaml
+!LICENSE
+!apps/
+!apps/**
+!fixtures/
+!fixtures/**
+!packages/
+!packages/**
+apps/web/dist
+.redpoll-offline-stage

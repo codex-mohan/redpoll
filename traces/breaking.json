@@ -1,0 +1,92 @@
+{
+  "id": "60278054-9e0c-4029-ac99-1beb78572323",
+  "scenario": "removed",
+  "revision": "b5bb7a32bcb91658e156c875ef5d2522a300359104edbcf93c59f2685371493d",
+  "status": "Break verified",
+  "events": [
+    {
+      "at": "2026-11-28T22:38:25.725Z",
+      "message": "Provider release event received for removed."
+    },
+    {
+      "at": "2026-11-28T22:38:25.790Z",
+      "message": "Compared provider OpenAPI snapshots. Removed: state. Added: status."
+    },
+    {
+      "at": "2026-11-28T22:38:25.791Z",
+      "message": "Planning checks for GET /shipments/{id}."
+    },
+    {
+      "at": "2026-11-28T22:38:25.793Z",
+      "message": "Probe order: legacy, compatible. Planner: deterministic, 0 ms."
+    },
+    {
+      "at": "2026-11-28T22:38:25.804Z",
+      "message": "Replayed both consumer checks against the previous API over HTTP."
+    },
+    {
+      "at": "2026-11-28T22:38:25.812Z",
+      "message": "Replayed both consumer checks against the current API over HTTP."
+    },
+    {
+      "at": "2026-11-28T22:38:25.815Z",
+      "message": "Persisted the local issue receipt."
+    }
+  ],
+  "probes": [
+    {
+      "id": "legacy",
+      "name": "Legacy shipment consumer",
+      "source": "fixtures/shipment-probes.ts:8 · shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      },
+      "after": {
+        "payload": {
+          "status": "in_transit"
+        },
+        "actual": null,
+        "passed": false
+      }
+    },
+    {
+      "id": "compatible",
+      "name": "Compatible shipment consumer",
+      "source": "fixtures/shipment-probes.ts:14 · shipment.status ?? shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      },
+      "after": {
+        "payload": {
+          "status": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true
+      }
+    }
+  ],
+  "changes": {
+    "removed": ["state"],
+    "added": ["status"]
+  },
+  "plan": {
+    "source": "deterministic",
+    "order": ["legacy", "compatible"],
+    "durationMs": 0
+  },
+  "issue": {
+    "id": "2e399d80f7d66a1a",
+    "title": "Restore shipment state after provider change",
+    "draft": "Restore shipment state after provider change\nGET /shipments/{id}\nfixtures/shipment-probes.ts:8 · shipment.state\nConsumer revision: b5bb7a32bcb91658e156c875ef5d2522a300359104edbcf93c59f2685371493d\nPrevious API: PASS, {\"state\":\"in_transit\"}\nCurrent API: FAIL, expected in_transit, {\"status\":\"in_transit\"}\nSuggested migration: use status with state as a compatibility fallback.",
+    "reused": false
+  },
+  "publishing": false
+}

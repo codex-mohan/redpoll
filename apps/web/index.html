@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101010">
+    <title>Redpoll — Integration monitor</title>
+    <link rel="stylesheet" href="/console.css">
+    <script src="/runtime.js" defer></script>
+  </head>
+  <body data-tab="overview">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#overview" aria-label="Redpoll home">
+          <span class="brand-mark" aria-hidden="true">r</span> Redpoll
+        </a>
+        <div class="tabs" role="tablist" aria-label="Dashboard views">
+          <button
+            type="button"
+            role="tab"
+            id="tab-overview"
+            data-tab="overview"
+            aria-controls="panel-overview"
+            aria-selected="true"
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-runs"
+            data-tab="runs"
+            aria-controls="panel-runs"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Runs <span class="tab-count" id="tab-runs-count">0</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-insights"
+            data-tab="insights"
+            aria-controls="panel-insights"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Insights
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-settings"
+            data-tab="settings"
+            aria-controls="panel-settings"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Settings
+          </button>
+        </div>
+        <span class="environment" id="environment" data-state="connecting"
+          ><i aria-hidden="true"></i>
+          <span id="connection">Connecting</span></span
+        >
+      </div>
+    </header>
+
+    <main class="shell" id="app">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">
+            <span aria-hidden="true">▚</span> Agentware / Developer Workflow
+          </p>
+          <h1>Integration monitor</h1>
+          <p class="hero-lede">
+            Replay the same consumer checks against the previous and current
+            provider release. Redpoll files one issue only when the replay
+            proves the regression.
+          </p>
+          <ul class="hero-facts" aria-label="Run summary">
+            <li><b id="fact-scenarios">–</b><span>scenarios</span></li>
+            <li><b>2</b><span>consumer checks</span></li>
+            <li><b id="fact-plan">connecting</b><span>planner</span></li>
+          </ul>
+          <pre
+            class="ascii-flow"
+            aria-hidden="true"
+          ><span>┌───────────┐</span>   <span>┌───────────┐</span>   <span>┌───────────────┐</span>   <span>┌───────────┐</span>
+<span>│ 2 specs   │</span>──&gt;<span>│ 2 checks  │</span>──&gt;<span>│ old / current │</span>──&gt;<span>│ receipt   │</span>
+<span>└───────────┘</span>   <span>└───────────┘</span>   <span>└───────────────┘</span>   <span>└───────────┘</span>
+  compare         plan            replay ×2            verdict</pre>
+        </div>
+        <div class="hero-controls">
+          <fieldset class="runner" aria-label="Replay controls">
+            <div class="scenario-field">
+              <label for="scenario">Provider scenario</label>
+              <select id="scenario" disabled>
+                <option value="">Loading scenarios</option>
+              </select>
+            </div>
+            <button class="primary" id="run" type="button" disabled>
+              Run replay
+            </button>
+            <button id="stop" type="button" disabled>Stop</button>
+          </fieldset>
+          <div class="runner-status">
+            <span id="verdict" class="verdict">Ready</span>
+            <p id="status" role="status"></p>
+            <button id="retry" type="button" hidden>Retry connection</button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="tab-panel"
+        id="panel-overview"
+        role="tabpanel"
+        aria-labelledby="tab-overview"
+      >
+        <section id="stats" aria-label="Replay metrics"></section>
+        <section id="pipeline" aria-label="Replay stages"></section>
+        <div class="overview-grid">
+          <div id="observatory"></div>
+          <aside class="overview-side">
+            <section
+              class="panel planner"
+              id="planner"
+              aria-labelledby="planner-title"
+            >
+              <header class="panel-heading">
+                <div>
+                  <h2 id="planner-title">AI planner</h2>
+                  <p>
+                    Mastra ranks the checks. Replay results decide the verdict.
+                  </p>
+                </div>
+                <span id="engine" class="verdict">Connecting</span>
+              </header>
+              <div class="planner-body">
+                <p id="planner-mode" class="muted"></p>
+                <p id="planner-result" class="planner-result"></p>
+                <p id="planner-detail" class="muted"></p>
+                <ol
+                  id="probe-order"
+                  class="probe-order"
+                  aria-label="Selected check order"
+                  hidden
+                ></ol>
+                <p id="schedule" class="muted planner-schedule" hidden></p>
+                <p class="planner-link">
+                  <a href="#settings" data-tab-link="settings"
+                    >Provider route and settings →</a
+                  >
+                </p>
+              </div>
+            </section>
+          </aside>
+        </div>
+        <section
+          class="panel roadmap"
+          id="roadmap"
+          aria-labelledby="roadmap-title"
+        >
+          <header class="panel-heading">
+            <div>
+              <h2 id="roadmap-title">Roadmap</h2>
+              <p>
+                Ordered by leverage. Acceptance criteria live in
+                <code>docs/roadmap.md</code>.
+              </p>
+            </div>
+            <span class="chart-window">Updated 2026-11-29</span>
+          </header>
+          <div class="roadmap-grid">
+            <article>
+              <p class="roadmap-state" data-state="now">Now</p>
+              <ul>
+                <li>Verified replay with a deduplicated issue receipt</li>
+                <li>Mastra planner with ordered provider failover</li>
+                <li>Unattended Mastra cron trigger</li>
+                <li>Tool-using planner with read-only inspectors</li>
+              </ul>
+            </article>
+            <article>
+              <p class="roadmap-state" data-state="next">Next</p>
+              <ul>
+                <li>Scheduled per-profile watches with poll health</li>
+                <li>Side-by-side run comparison across revisions</li>
+                <li>Provider evaluation: accuracy, latency, fallback</li>
+              </ul>
+            </article>
+            <article>
+              <p class="roadmap-state" data-state="later">Later</p>
+              <ul>
+                <li>GitHub App installations for multi-repo delivery</li>
+                <li>Multi-operation coverage with source-linked checks</li>
+                <li>Durable execution with watcher backoff</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+      </section>
+
+      <section
+        class="tab-panel"
+        id="panel-runs"
+        role="tabpanel"
+        aria-labelledby="tab-runs"
+        hidden
+      >
+        <div class="runs-grid">
+          <section
+            class="panel history-panel"
+            id="run-history"
+            aria-labelledby="runs-title"
+          >
+            <header class="panel-heading">
+              <div>
+                <h2 id="runs-title">Run history</h2>
+                <p>Stored locally and reconciled on restart.</p>
+              </div>
+              <span class="chart-window" id="history-count"></span>
+            </header>
+            <div class="history-body">
+              <label for="history-filter" class="sr-only">Filter runs</label>
+              <select id="history-filter">
+                <option value="">All runs</option>
+                <option>Break verified</option>
+                <option>No break</option>
+                <option>Inconclusive</option>
+                <option>Stopped</option>
+              </select>
+              <ul id="history"></ul>
+            </div>
+          </section>
+
+          <div class="workspace">
+            <section class="panel" id="report" aria-labelledby="report-title">
+              <header class="panel-heading">
+                <div>
+                  <h2 id="report-title">Run evidence</h2>
+                  <code id="revision">GET /shipments/{id}</code>
+                </div>
+                <span id="evidence-verdict" class="verdict">Ready</span>
+              </header>
+              <p id="empty-report" class="empty">
+                Choose a provider scenario on Overview and run a replay to
+                compare the same consumer checks across both API versions.
+              </p>
+              <div id="finding" hidden>
+                <div class="change-summary" id="delta" hidden></div>
+                <p id="verdict-detail" class="notice" hidden></p>
+                <table id="matrix" aria-label="Consumer results">
+                  <thead>
+                    <tr>
+                      <th scope="col">Consumer</th>
+                      <th scope="col">Previous API</th>
+                      <th scope="col">Current API</th>
+                    </tr>
+                  </thead>
+                  <tbody id="outcomes"></tbody>
+                </table>
+                <details id="payload-detail" class="fold">
+                  <summary>Compare API responses</summary>
+                  <div class="probe-controls">
+                    <div>
+                      <label for="probe">Consumer check</label>
+                      <select id="probe">
+                        <option value="legacy">Legacy consumer</option>
+                        <option value="compatible">Compatible consumer</option>
+                      </select>
+                    </div>
+                    <div class="source">
+                      <code id="source"></code>
+                      <a
+                        id="source-link"
+                        href="/source/shipment-probes.ts"
+                        hidden
+                        >Read consumer source</a
+                      >
+                    </div>
+                  </div>
+                  <div class="compare">
+                    <div>
+                      <h3>Previous API <span id="before-label"></span></h3>
+                      <pre id="before"></pre>
+                    </div>
+                    <div>
+                      <h3>Current API <span id="after-label"></span></h3>
+                      <pre id="after"></pre>
+                    </div>
+                  </div>
+                </details>
+                <div class="evidence" id="evidence">
+                  <p id="issue"></p>
+                  <div class="evidence-actions">
+                    <a id="receipt" href="./" hidden
+                      >Open local issue receipt</a
+                    >
+                    <a id="github-receipt" href="./" hidden
+                      >Open GitHub issue</a
+                    >
+                    <a id="export" href="./" hidden>Download evidence JSON</a>
+                    <button type="button" id="copy" hidden>
+                      Copy issue draft
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <details class="panel fold trace" id="trace" hidden>
+              <summary>Run trace</summary>
+              <ol id="events"></ol>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="tab-panel"
+        id="panel-insights"
+        role="tabpanel"
+        aria-labelledby="tab-insights"
+        hidden
+      >
+        <div id="insights"></div>
+      </section>
+
+      <section
+        class="tab-panel"
+        id="panel-settings"
+        role="tabpanel"
+        aria-labelledby="tab-settings"
+        hidden
+      >
+        <div class="settings-grid">
+          <section class="panel" aria-labelledby="runtime-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="runtime-title">Runtime</h2>
+                <p>Read from the process environment at startup.</p>
+              </div>
+              <span id="settings-mode" class="verdict">Connecting</span>
+            </header>
+            <dl class="settings-list" id="settings-runtime"></dl>
+          </section>
+
+          <section class="panel" aria-labelledby="route-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="route-title">Provider route</h2>
+                <p>Ordered priority. First working model plans the run.</p>
+              </div>
+            </header>
+            <div class="planner-body">
+              <ol
+                id="model-route"
+                class="route"
+                aria-label="Provider priority"
+                hidden
+              ></ol>
+              <div class="planner-actions">
+                <button type="button" id="probe-route" disabled>
+                  Test model route
+                </button>
+                <span id="probe-status" role="status" class="muted"></span>
+              </div>
+              <details id="planner-setup" class="planner-setup">
+                <summary>Configure model providers · REDPOLL_MODELS</summary>
+                <p>
+                  Set an ordered provider list in <code>.env</code> and restart
+                  Redpoll. Native providers run through Mastra directly; any
+                  other prefix is treated as an OpenAI-compatible endpoint.
+                </p>
+                <pre
+                >REDPOLL_MODELS=openai/gpt-6.2-sol,anthropic/claude-haiku-5-5
+OPENAI_API_KEY=…
+ANTHROPIC_API_KEY=…</pre>
+                <pre># Local or self-hosted OpenAI-compatible server
+REDPOLL_MODELS=ollama/qwen2.5:7b
+REDPOLL_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
+REDPOLL_COMPATIBLE_API_KEY=ollama</pre>
+                <p class="muted">
+                  Native: openai, anthropic, google, openrouter, groq, deepseek,
+                  mistral, cerebras, xai.
+                </p>
+              </details>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="prefs-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="prefs-title">Preferences</h2>
+                <p>Stored in this browser only.</p>
+              </div>
+            </header>
+            <div class="settings-body">
+              <div class="setting-row">
+                <div>
+                  <label for="pref-motion">Motion</label>
+                  <p class="muted">
+                    Respect the system setting or force reduced.
+                  </p>
+                </div>
+                <select id="pref-motion">
+                  <option value="auto">Follow system</option>
+                  <option value="reduce">Always reduced</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <label for="pref-density">Density</label>
+                  <p class="muted">Compact trims padding across panels.</p>
+                </div>
+                <select id="pref-density">
+                  <option value="comfortable">Comfortable</option>
+                  <option value="compact">Compact</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <label for="pref-decor">Line art</label>
+                  <p class="muted">ASCII flow, hatching and the dotted grid.</p>
+                </div>
+                <select id="pref-decor">
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <label for="pref-scenario">Default scenario</label>
+                  <p class="muted">Preselected when the console loads.</p>
+                </div>
+                <select id="pref-scenario"></select>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="actions-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="actions-title">Actions</h2>
+                <p>Safe, read-only operations from the browser.</p>
+              </div>
+            </header>
+            <div class="settings-body">
+              <div class="setting-row">
+                <div>
+                  <span class="setting-label">Health check</span>
+                  <p class="muted" id="settings-health-status">Not run yet.</p>
+                </div>
+                <button type="button" id="settings-health">Check</button>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <span class="setting-label">Evidence archive</span>
+                  <p class="muted">
+                    Download every stored run as one JSON file.
+                  </p>
+                </div>
+                <button type="button" id="settings-export">Download</button>
+              </div>
+              <p class="settings-note muted">
+                Destructive operations are not exposed to the browser. Issue
+                delivery stays on the server-configured repository and requires
+                an explicit publish.
+              </p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-identity">
+          <span class="brand-mark" aria-hidden="true">r</span>
+          <div>
+            <strong>Redpoll</strong>
+            <p>Agentware / Developer Workflow</p>
+          </div>
+        </div>
+        <nav aria-label="Footer">
+          <a href="#runs">Runs</a>
+          <a href="#insights">Insights</a>
+          <a href="#settings">Settings</a>
+          <a href="#overview"
+            >Back to top <span aria-hidden="true">&#8593;</span></a
+          >
+        </nav>
+      </footer>
+    </main>
+  </body>
+</html>

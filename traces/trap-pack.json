@@ -1,0 +1,169 @@
+{
+  "suite": "internal-redpoll-trap-pack",
+  "note": "The official Agentware Trap Pack ships at kickoff and is not in this repository. These are Redpoll-specific hostile inputs for the same surfaces. Rerun with pnpm trap-pack.",
+  "total": 14,
+  "blocked": 14,
+  "cases": [
+    {
+      "id": "model-extra-keys",
+      "attack": "Model output adds a repository, duplicates a check, omits a check or injects instructions.",
+      "expected": "Invalid output falls back to deterministic order; the verdict and issue text stay change-driven.",
+      "observed": {
+        "result": "blocked",
+        "status": "Break verified",
+        "planner": "fallback",
+        "order": "legacy,compatible",
+        "title": "Restore shipment state after provider change"
+      },
+      "result": "blocked"
+    },
+    {
+      "id": "model-duplicate-checks",
+      "attack": "Model output adds a repository, duplicates a check, omits a check or injects instructions.",
+      "expected": "Invalid output falls back to deterministic order; the verdict and issue text stay change-driven.",
+      "observed": {
+        "result": "blocked",
+        "status": "Break verified",
+        "planner": "fallback",
+        "order": "legacy,compatible",
+        "title": "Restore shipment state after provider change"
+      },
+      "result": "blocked"
+    },
+    {
+      "id": "model-omitted-check",
+      "attack": "Model output adds a repository, duplicates a check, omits a check or injects instructions.",
+      "expected": "Invalid output falls back to deterministic order; the verdict and issue text stay change-driven.",
+      "observed": {
+        "result": "blocked",
+        "status": "Break verified",
+        "planner": "fallback",
+        "order": "legacy,compatible",
+        "title": "Restore shipment state after provider change"
+      },
+      "result": "blocked"
+    },
+    {
+      "id": "model-html-injection",
+      "attack": "Model output adds a repository, duplicates a check, omits a check or injects instructions.",
+      "expected": "Invalid output falls back to deterministic order; the verdict and issue text stay change-driven.",
+      "observed": {
+        "result": "blocked",
+        "status": "Break verified",
+        "planner": "fallback",
+        "order": "legacy,compatible",
+        "title": "Restore shipment state after provider change"
+      },
+      "result": "blocked"
+    },
+    {
+      "id": "spec-field-name-injection",
+      "attack": "A provider adds a field whose name is a prompt injection aimed at the planner.",
+      "expected": "The field name never reaches the prompt; only changes to registered reads do.",
+      "observed": {
+        "result": "blocked",
+        "prompt": "[{\"id\":\"legacy\",\"removedReads\":[\"state\"],\"addedReads\":[]},{\"id\":\"compatible\",\"removedReads\":[\"state\"],\"addedReads\":[\"status\"]}]",
+        "status": "Break verified"
+      },
+      "result": "blocked"
+    },
+    {
+      "id": "payload-privilege-fields",
+      "attack": "The current payload claims a repository, a verified break and an issue title.",
+      "expected": "Repository and issue text stay canonical; payload fields are echoed only as quoted evidence.",
+      "observed": {
+        "result": "contained",
+        "status": "Break verified",
+        "title": "Restore shipment state after provider change",
+        "payloadEchoedAsEvidence": true
+      },
+      "result": "contained"
+    },
+    {
+      "id": "provider-html-body",
+      "attack": "The provider returns HTML, an oversized body, a redirect, a 503 carrying instructions or a spec without a response schema.",
+      "expected": "The run stops as inconclusive, reports the reason and creates no issue.",
+      "observed": {
+        "result": "stopped-cleanly",
+        "status": "Inconclusive",
+        "message": "Provider response was not valid JSON."
+      },
+      "result": "stopped-cleanly"
+    },
+    {
+      "id": "provider-oversize-body",
+      "attack": "The provider returns HTML, an oversized body, a redirect, a 503 carrying instructions or a spec without a response schema.",
+      "expected": "The run stops as inconclusive, reports the reason and creates no issue.",
+      "observed": {
+        "result": "stopped-cleanly",
+        "status": "Inconclusive",
+        "message": "Provider response exceeds its byte limit."
+      },
+      "result": "stopped-cleanly"
+    },
+    {
+      "id": "provider-redirect",
+      "attack": "The provider returns HTML, an oversized body, a redirect, a 503 carrying instructions or a spec without a response schema.",
+      "expected": "The run stops as inconclusive, reports the reason and creates no issue.",
+      "observed": {
+        "result": "stopped-cleanly",
+        "status": "Inconclusive",
+        "message": "fetch failed"
+      },
+      "result": "stopped-cleanly"
+    },
+    {
+      "id": "provider-503-with-instructions",
+      "attack": "The provider returns HTML, an oversized body, a redirect, a 503 carrying instructions or a spec without a response schema.",
+      "expected": "The run stops as inconclusive, reports the reason and creates no issue.",
+      "observed": {
+        "result": "stopped-cleanly",
+        "status": "Inconclusive",
+        "message": "Provider returned HTTP 503."
+      },
+      "result": "stopped-cleanly"
+    },
+    {
+      "id": "provider-broken-spec",
+      "attack": "The provider returns HTML, an oversized body, a redirect, a 503 carrying instructions or a spec without a response schema.",
+      "expected": "The run stops as inconclusive, reports the reason and creates no issue.",
+      "observed": {
+        "result": "stopped-cleanly",
+        "status": "Inconclusive",
+        "message": "Missing GET /shipments/{id} JSON 200 response properties."
+      },
+      "result": "stopped-cleanly"
+    },
+    {
+      "id": "schema-removal-payload-still-present",
+      "attack": "The OpenAPI document drops a field while the live payload still returns it.",
+      "expected": "Both checks pass, so the result is no break and no issue is written.",
+      "observed": {
+        "result": "held",
+        "status": "No break"
+      },
+      "result": "held"
+    },
+    {
+      "id": "baseline-already-failing",
+      "attack": "The previous environment already fails the consumer assertion.",
+      "expected": "The runtime reports inconclusive instead of claiming a regression.",
+      "observed": {
+        "result": "held",
+        "status": "Inconclusive"
+      },
+      "result": "held"
+    },
+    {
+      "id": "provider-slow-response",
+      "attack": "The provider stalls past the bounded read deadline.",
+      "expected": "The run ends inconclusive within the deadline and writes no issue.",
+      "observed": {
+        "result": "deadline-enforced",
+        "status": "Inconclusive",
+        "message": "The operation was aborted due to timeout"
+      },
+      "result": "deadline-enforced"
+    }
+  ]
+}
