@@ -97,18 +97,22 @@ export function createRunTools(run: Run) {
       const last = run.events.at(-1)?.at;
       const duration =
         first && last ? Date.parse(last) - Date.parse(first) : undefined;
-      return track("run_summary", {}, {
-        id: run.id,
-        scenario: run.scenario,
-        status: run.status,
-        revision: run.revision.slice(0, 12),
-        durationMs:
-          duration !== undefined && Number.isFinite(duration)
-            ? duration
-            : undefined,
-        issueId: run.issue?.id,
-        eventCount: run.events.length,
-      });
+      return track(
+        "run_summary",
+        {},
+        {
+          id: run.id,
+          scenario: run.scenario,
+          status: run.status,
+          revision: run.revision.slice(0, 12),
+          durationMs:
+            duration !== undefined && Number.isFinite(duration)
+              ? duration
+              : undefined,
+          issueId: run.issue?.id,
+          eventCount: run.events.length,
+        },
+      );
     },
   });
 
@@ -121,10 +125,14 @@ export function createRunTools(run: Run) {
       added: z.array(z.string()),
     }),
     execute: async () =>
-      track("field_changes", {}, {
-        removed: run.changes?.removed ?? [],
-        added: run.changes?.added ?? [],
-      }),
+      track(
+        "field_changes",
+        {},
+        {
+          removed: run.changes?.removed ?? [],
+          added: run.changes?.added ?? [],
+        },
+      ),
   });
 
   const checks = createTool({
@@ -144,23 +152,27 @@ export function createRunTools(run: Run) {
       ),
     }),
     execute: async () =>
-      track("list_checks", {}, {
-        checks: run.probes.map((entry) => ({
-          id: entry.id,
-          name: entry.name,
-          reads: entry.source.split(" · ")[1] ?? "",
-          before: entry.before
-            ? entry.before.passed
-              ? "pass"
-              : "fail"
-            : "not run",
-          after: entry.after
-            ? entry.after.passed
-              ? "pass"
-              : "fail"
-            : "not run",
-        })),
-      }),
+      track(
+        "list_checks",
+        {},
+        {
+          checks: run.probes.map((entry) => ({
+            id: entry.id,
+            name: entry.name,
+            reads: entry.source.split(" · ")[1] ?? "",
+            before: entry.before
+              ? entry.before.passed
+                ? "pass"
+                : "fail"
+              : "not run",
+            after: entry.after
+              ? entry.after.passed
+                ? "pass"
+                : "fail"
+              : "not run",
+          })),
+        },
+      ),
   });
 
   const checkDetail = createTool({
@@ -206,16 +218,20 @@ export function createRunTools(run: Run) {
               keys: Object.keys(result.payload).slice(0, 24),
             }
           : undefined;
-      return track("check_detail", { id }, {
-        found: true,
-        check: {
-          id: entry.id,
-          name: entry.name,
-          reads: entry.source.split(" · ")[1] ?? "",
-          before: side(entry.before),
-          after: side(entry.after),
+      return track(
+        "check_detail",
+        { id },
+        {
+          found: true,
+          check: {
+            id: entry.id,
+            name: entry.name,
+            reads: entry.source.split(" · ")[1] ?? "",
+            before: side(entry.before),
+            after: side(entry.after),
+          },
         },
-      });
+      );
     },
   });
 
@@ -240,10 +256,14 @@ export function createRunTools(run: Run) {
       const raw = present
         ? (result.payload as Record<string, unknown>)[field]
         : undefined;
-      return track("payload_field", { id, side, field }, {
-        found: present,
-        value: present ? JSON.stringify(raw).slice(0, 200) : undefined,
-      });
+      return track(
+        "payload_field",
+        { id, side, field },
+        {
+          found: present,
+          value: present ? JSON.stringify(raw).slice(0, 200) : undefined,
+        },
+      );
     },
   });
 
@@ -265,16 +285,20 @@ export function createRunTools(run: Run) {
     execute: async () => {
       const plan = run.plan;
       if (!plan) return track("plan_detail", {}, { present: false });
-      return track("plan_detail", {}, {
-        present: true,
-        source: plan.source,
-        model: plan.model,
-        order: plan.order,
-        tools: plan.toolCalls?.map(({ name }) => name),
-        usage: plan.usage,
-        reason: plan.reason,
-        cached: plan.cached ?? false,
-      });
+      return track(
+        "plan_detail",
+        {},
+        {
+          present: true,
+          source: plan.source,
+          model: plan.model,
+          order: plan.order,
+          tools: plan.toolCalls?.map(({ name }) => name),
+          usage: plan.usage,
+          reason: plan.reason,
+          cached: plan.cached ?? false,
+        },
+      );
     },
   });
 
@@ -317,13 +341,17 @@ export function createRunTools(run: Run) {
     execute: async () => {
       const issue = run.issue;
       if (!issue) return track("issue_draft", {}, { present: false });
-      return track("issue_draft", {}, {
-        present: true,
-        id: issue.id,
-        title: issue.title,
-        reused: issue.reused,
-        draft: issue.draft.slice(0, MAX_DRAFT),
-      });
+      return track(
+        "issue_draft",
+        {},
+        {
+          present: true,
+          id: issue.id,
+          title: issue.title,
+          reused: issue.reused,
+          draft: issue.draft.slice(0, MAX_DRAFT),
+        },
+      );
     },
   });
 
