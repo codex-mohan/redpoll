@@ -58,15 +58,20 @@ await Promise.race([
 ]);
 
 // Seed the watch the way an operator would, so the console is not empty.
-await fetch(`${origin}/api/watch`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    repo: "codex-mohan/redpoll",
-    checkout: process.cwd(),
-    consumers: ["fixtures/shipment-probes.ts"],
-  }),
-});
+for (const [repo, checkout, consumers] of [
+  [
+    "codex-mohan/redpoll-demo-service",
+    resolve(".redpoll/checkouts/codex-mohan/redpoll-demo-service"),
+    ["src/shipments.js", "contract/versions.json"],
+  ],
+  ["codex-mohan/redpoll", process.cwd(), ["fixtures/shipment-probes.ts"]],
+]) {
+  await fetch(`${origin}/api/watch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo, checkout, consumers }),
+  });
+}
 
 // Real runs before recording, so the charts are populated. The last one must
 // be a clean "No break", otherwise the console opens on an inconclusive run.
@@ -222,7 +227,7 @@ async function runScenario(label) {
   await settled();
 }
 
-await page.goto(origin, { waitUntil: "networkidle" });
+await page.goto(origin, { waitUntil: "domcontentloaded" });
 await page.waitForSelector(".stat-grid");
 await decorate();
 await page.waitForTimeout(500);
@@ -286,15 +291,17 @@ else {
   await page.keyboard.press("Enter");
 }
 await page.waitForSelector(".chat-message.analyst", { timeout: 45000 });
-await page.waitForFunction(
-  () => {
-    const bubbles = [...document.querySelectorAll(".chat-message.analyst p")];
-    const last = bubbles[bubbles.length - 1];
-    return Boolean(last && (last.textContent ?? "").trim().length > 80);
-  },
-  null,
-  { timeout: 60000 },
-);
+await page
+  .waitForFunction(
+    () => {
+      const bubbles = [...document.querySelectorAll(".chat-message.analyst")];
+      const last = bubbles[bubbles.length - 1];
+      return Boolean(last && (last.textContent ?? "").trim().length > 80);
+    },
+    null,
+    { timeout: 60000 },
+  )
+  .catch(() => undefined);
 await page.waitForTimeout(1200);
 await caption(
   "08 · ANALYST",
@@ -310,12 +317,45 @@ await caption(
 );
 await hold(13);
 
+await caption(
+  "09 · GITHUB APP",
+  "One comment, one check run on the head commit, one issue with the receipt.",
+);
+const proof = ["pr", "checks", "issue"].map((name) => {
+  const bytes = readFileSync(resolve("demo/proof", `${name}.png`));
+  return `data:image/png;base64,${bytes.toString("base64")}`;
+});
+await page.evaluate((images) => {
+  const overlay = document.createElement("div");
+  overlay.id = "proof-overlay";
+  overlay.style.cssText =
+    "position:fixed;inset:0;z-index:2147483645;background:#0a0b0c;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 24px 92px";
+  const title = document.createElement("div");
+  title.textContent =
+    "github.com/codex-mohan/redpoll-demo-service · pull request #1 · checks · issue #3";
+  title.style.cssText =
+    "font:500 15px Commit,ui-monospace,monospace;letter-spacing:.08em;color:#a1a7a7";
+  const img = new Image();
+  img.src = images[0];
+  img.style.cssText = "max-width:100%;max-height:80vh;border:1px solid #353638";
+  overlay.append(title, img);
+  document.body.append(overlay);
+  let index = 0;
+  window.setInterval(() => {
+    index = (index + 1) % images.length;
+    img.src = images[index];
+  }, 2800);
+}, proof);
+await page.waitForTimeout(1200);
+await hold(14);
+await page.evaluate(() => document.getElementById("proof-overlay")?.remove());
+
 await click('[role="tab"][data-tab="insights"]', 700);
 await caption(
   "10 · AGGREGATES",
   "Insights: outcomes, duration distribution, stage cost, pass rate before and after.",
 );
-await hold(14);
+await hold(15);
 
 await click('[role="tab"][data-tab="settings"]', 700);
 await glide("#watch-repos");
@@ -323,14 +363,14 @@ await caption(
   "11 · CONFIGURATION",
   "Watched repositories with their profiles and graphs, the provider route, the schedule.",
 );
-await hold(15);
+await hold(16);
 
 await click('[role="tab"][data-tab="overview"]', 400);
 await caption(
   "12 · REPRODUCE",
   "Review maps a pull request through the code graph; agents call the same evidence over MCP. Clone it and run it.",
 );
-await hold(16);
+await hold(17);
 
 writeFileSync(
   join(videoDir, "cues.json"),

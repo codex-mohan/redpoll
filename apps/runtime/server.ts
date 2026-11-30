@@ -398,6 +398,13 @@ const assets = new Map<string, readonly [string, Buffer]>([
       readFileSync(new URL("../web/console.css", import.meta.url)),
     ],
   ],
+  [
+    "/runtime.css",
+    [
+      "text/css; charset=utf-8",
+      readFileSync(new URL("../web/dist/runtime.css", import.meta.url)),
+    ],
+  ],
   ...["bdo-regular", "bdo-bold", "commit"].map(
     (name) =>
       [
@@ -614,6 +621,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const publishPath = /^\/api\/runs\/([a-f\d-]+)\/publish$/.exec(path);
     const askPath = /^\/api\/runs\/([a-f\d-]+)\/ask$/.exec(path);
     const askStreamPath = /^\/api\/runs\/([a-f\d-]+)\/ask\/stream$/.exec(path);
+    const conversationCreatePath =
+      /^\/api\/runs\/([a-f\d-]+)\/conversations$/.exec(path);
+    const conversationAskStreamPath =
+      /^\/api\/conversations\/([a-f\d-]+)\/ask\/stream$/.exec(path);
     const probePath = path === "/api/planner/probe";
     const reviewPath = path === "/api/review";
     const watchPath = path === "/api/watch";
@@ -627,6 +638,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       watchRemovePath ||
       askPath ||
       askStreamPath ||
+      conversationCreatePath ||
+      conversationAskStreamPath ||
       path === "/api/provider/release" ||
       stopPath ||
       publishPath
@@ -660,71 +673,80 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
           json(res, 503, { error: "Chat is disabled on this runtime." });
           return;
         }
-        const raw = (input as { question?: unknown } | null)?.question;
-        const question = typeof raw === "string" ? raw.trim() : "";
-        if (question.length < 3 || question.length > 300) {
+        const question = questionFrom(input);
+        if (!question) {
           json(res, 400, {
             error: "Ask a question between 3 and 300 characters.",
           });
           return;
         }
-        const sessionKey = session ?? "local";
-        if (
-          !spendChat(`run:${sessionKey}:${run.id}`, CHAT_PER_RUN) ||
-          !spendChat(`session:${sessionKey}`, CHAT_PER_SESSION)
-        ) {
+        if (!chargeChat(run.id, session ?? "local")) {
           json(res, 429, {
             error: "Question limit reached for this run. Start a new replay.",
           });
           return;
         }
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-store, no-transform",
-          "X-Accel-Buffering": "no",
-        });
-        const controller = new AbortController();
-        res.once("close", () => controller.abort());
-        const send = (event: unknown) =>
-          res.write(`data: ${JSON.stringify(event)}\n\n`);
-        const redactor = createRedactor();
-        try {
-          replay.appendChat(run.id, "user", { text: redact(question) });
-          for await (const event of respond.stream(
-            run,
-            question,
-            controller.signal,
-          )) {
-            if (event.type === "text") {
-              const text = redactor.push(event.text);
-              if (text) send({ type: "text", text });
-              continue;
-            }
-            if (event.type === "done") {
-              const tail = redactor.flush();
-              if (tail) send({ type: "text", text: tail });
-              const { answer, ...rest } = event.answer;
-              const safe = {
-                ...rest,
-                answer: redact(answer),
-              };
-              send({ type: "done", answer: safe });
-              replay.appendChat(run.id, "analyst", {
-                answer: safe,
-                toolCalls: (rest.toolCalls ?? []).map(({ name }) => name),
-              });
-              continue;
-            }
-            send(event);
-          }
-        } catch (error) {
-          send({
-            type: "error",
-            message:
-              error instanceof Error ? error.message : "The analyst failed.",
-          });
+        const conversation =
+          replay.conversationLatest(run.id) ??
+          replay.createConversation(run.id);
+        await streamAnswer(res, run, conversation.id, question);
+        return;
+      }
+      if (conversationAskStreamPath) {
+        const conversation = replay.conversation(conversationAskStreamPath[1]);
+        if (!conversation || !canRead(conversation.runId)) {
+          json(res, 404, { error: "Conversation not found." });
+          return;
         }
-        res.end();
+        const run = replay.get(conversation.runId);
+        if (!run) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        if (run.status === "Running" || run.publishing) {
+          json(res, 409, {
+            error: "Wait for the verdict before asking about this run.",
+          });
+          return;
+        }
+        if (!chatEnabled) {
+          json(res, 503, { error: "Chat is disabled on this runtime." });
+          return;
+        }
+        const question = questionFrom(input);
+        if (!question) {
+          json(res, 400, {
+            error: "Ask a question between 3 and 300 characters.",
+          });
+          return;
+        }
+        if (!chargeChat(run.id, session ?? "local")) {
+          json(res, 429, {
+            error: "Question limit reached for this run. Start a new replay.",
+          });
+          return;
+        }
+        await streamAnswer(res, run, conversation.id, question);
+        return;
+      }
+      if (conversationCreatePath) {
+        const runId = conversationCreatePath[1];
+        if (!canRead(runId) || !replay.get(runId)) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        const title =
+          input && typeof input === "object" && "title" in input
+            ? input.title
+            : undefined;
+        json(
+          res,
+          201,
+          replay.createConversation(
+            runId,
+            typeof title === "string" ? title : "",
+          ),
+        );
         return;
       }
       if (askPath) {
@@ -747,19 +769,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
           json(res, 503, { error: "Chat is disabled on this runtime." });
           return;
         }
-        const raw = (input as { question?: unknown } | null)?.question;
-        const question = typeof raw === "string" ? raw.trim() : "";
-        if (question.length < 3 || question.length > 300) {
+        const question = questionFrom(input);
+        if (!question) {
           json(res, 400, {
             error: "Ask a question between 3 and 300 characters.",
           });
           return;
         }
-        const sessionKey = session ?? "local";
-        if (
-          !spendChat(`run:${sessionKey}:${run.id}`, CHAT_PER_RUN) ||
-          !spendChat(`session:${sessionKey}`, CHAT_PER_SESSION)
-        ) {
+        if (!chargeChat(run.id, session ?? "local")) {
           json(res, 429, {
             error: "Question limit reached for this run. Start a new replay.",
           });
@@ -772,8 +789,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
             AbortSignal.timeout(25_000),
           );
           const safe = { ...answer, answer: redact(answer.answer) };
-          replay.appendChat(run.id, "user", { text: redact(question) });
-          replay.appendChat(run.id, "analyst", safe);
+          const conversation =
+            replay.conversationLatest(run.id) ??
+            replay.createConversation(run.id);
+          replay.appendMessage(conversation.id, "user", {
+            text: redact(question),
+          });
+          replay.appendMessage(conversation.id, "analyst", {
+            answer: safe,
+            toolCalls: (safe.toolCalls ?? []).map(({ name }) => name),
+          });
           json(res, 200, safe);
         } catch (error) {
           json(res, 502, {

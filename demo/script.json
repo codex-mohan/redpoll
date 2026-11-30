@@ -30,7 +30,7 @@
     },
     {
       "line": 6,
-      "text": "Each repository declares what it reads. Those checks own the verdict, not the model."
+      "text": "Each repository declares what it reads in a profile. Those checks own the verdict, not the model."
     },
     {
       "line": 7,
@@ -62,15 +62,19 @@
     },
     {
       "line": 14,
-      "text": "Insights: outcomes, duration distribution, where the time goes."
+      "text": "On GitHub, the App has already acted: one review comment, one check run on the head commit, and one issue with the receipt."
     },
     {
       "line": 15,
-      "text": "Settings: the watched repositories, their profiles and graphs, the provider route, the schedule."
+      "text": "Insights: outcomes, duration distribution, where the time goes."
     },
     {
       "line": 16,
-      "text": "Review maps a pull request through the code graph, and agents call the same evidence over MCP. Clone it and run it."
+      "text": "Settings: the watched repositories, their profiles and graphs, the provider route, the schedule."
+    },
+    {
+      "line": 17,
+      "text": "Review maps a pull request through the code graph, and coding agents call the same evidence over MCP. Clone it and run it."
     }
   ]
 }

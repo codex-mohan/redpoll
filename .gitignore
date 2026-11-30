@@ -21,3 +21,4 @@ graphify-out/graph.html
 graphify-out/cache/
 demo/raw.webm
 demo/frames-check/
+demo/proof/*.png

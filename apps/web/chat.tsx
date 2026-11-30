@@ -1,5 +1,8 @@
+import { code } from "@streamdown/code";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { Streamdown } from "streamdown";
+import "streamdown/styles.css";
 import type { Run } from "./types.ts";
 
 /**
@@ -7,7 +10,8 @@ import type { Run } from "./types.ts";
  *
  * A question box bound to one run. The answer is generated from that run's
  * evidence only, and the tools the model used are shown as chips so the reader
- * can check it instead of trusting it. Nothing is persisted server-side.
+ * can check it instead of trusting it. Conversations and their messages live
+ * on the server, so they survive a reload and a new tab.
  */
 
 type Answer = {
@@ -26,9 +30,23 @@ type Message =
   | { id: string; role: "user"; text: string }
   | { id: string; role: "analyst"; answer: Answer; failed?: string };
 
+type Conversation = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: number;
+};
+
 const newId = () => crypto.randomUUID();
 
-const storageKey = (id: string) => `redpoll.chat.${id}`;
+const plugins = { code };
+
+// Streamdown's stylesheet is extracted by the bundle into runtime.css.
+const streamdownStyles = document.createElement("link");
+streamdownStyles.rel = "stylesheet";
+streamdownStyles.href = "/runtime.css";
+document.head.append(streamdownStyles);
 
 function suggestions(run: Run): string[] {
   const failing = run.probes.find(
@@ -48,16 +66,6 @@ function suggestions(run: Run): string[] {
   return list.slice(0, 3);
 }
 
-function load(id: string): Message[] {
-  try {
-    const raw = sessionStorage.getItem(storageKey(id));
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as Message[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 type Stored = {
   seq: number;
   role: "user" | "analyst";
@@ -67,35 +75,60 @@ type Stored = {
   toolCalls?: string[];
 };
 
-/** The server keeps the conversation, so it survives a restart and a new tab. */
-async function history(id: string): Promise<Message[]> {
-  try {
-    const response = await fetch(`/api/runs/${id}/chat`);
-    if (!response.ok) return load(id);
-    const stored: unknown = await response.json();
-    if (!Array.isArray(stored)) return load(id);
-    return (stored as Stored[]).flatMap<Message>((entry) => {
-      if (entry.role === "user" && typeof entry.text === "string")
-        return [{ id: `s${entry.seq}`, role: "user", text: entry.text }];
-      if (entry.role === "analyst" && entry.answer)
-        return [
-          {
-            id: `s${entry.seq}`,
-            role: "analyst",
-            answer: {
-              ...entry.answer,
-              toolCalls: (entry.toolCalls ?? []).map((name, index) => ({
-                name,
-                id: `${name}-${index}`,
-              })),
-            },
+function toMessages(stored: Stored[]): Message[] {
+  return stored.flatMap<Message>((entry) => {
+    if (entry.role === "user" && typeof entry.text === "string")
+      return [{ id: `s${entry.seq}`, role: "user", text: entry.text }];
+    if (entry.role === "analyst" && entry.answer)
+      return [
+        {
+          id: `s${entry.seq}`,
+          role: "analyst",
+          answer: {
+            ...entry.answer,
+            toolCalls: (entry.toolCalls ?? []).map((name, index) => ({
+              name,
+              id: `${name}-${index}`,
+            })),
           },
-        ];
-      return [];
-    });
+        },
+      ];
+    return [];
+  });
+}
+
+async function loadConversations(runId: string): Promise<Conversation[]> {
+  try {
+    const response = await fetch(`/api/runs/${runId}/conversations`);
+    if (!response.ok) return [];
+    const stored: unknown = await response.json();
+    return Array.isArray(stored) ? (stored as Conversation[]) : [];
   } catch {
-    return load(id);
+    return [];
   }
+}
+
+async function loadMessages(conversationId: string): Promise<Message[]> {
+  try {
+    const response = await fetch(
+      `/api/conversations/${conversationId}/messages`,
+    );
+    if (!response.ok) return [];
+    const stored: unknown = await response.json();
+    return Array.isArray(stored) ? toMessages(stored as Stored[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function createConversation(runId: string): Promise<Conversation> {
+  const response = await fetch(`/api/runs/${runId}/conversations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!response.ok) throw new Error("Could not start a conversation.");
+  return (await response.json()) as Conversation;
 }
 
 export function ChatPanel({
@@ -106,7 +139,9 @@ export function ChatPanel({
   chatEnabled: boolean;
 }) {
   const reduce = useReducedMotion();
-  const [thread, setThread] = useState<Message[]>(() => load(run.id));
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [active, setActive] = useState<string>();
+  const [thread, setThread] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
@@ -115,16 +150,24 @@ export function ChatPanel({
   const abort = useRef<AbortController | undefined>(undefined);
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
-
-  useEffect(() => {
-    sessionStorage.setItem(storageKey(run.id), JSON.stringify(thread));
-  }, [run.id, thread]);
+  const load = useRef(0);
 
   useEffect(() => {
     let live = true;
-    void history(run.id).then((messages) => {
-      if (live && messages.length) setThread(messages);
-    });
+    const ticket = ++load.current;
+    setConversations([]);
+    setActive(undefined);
+    setThread([]);
+    void (async () => {
+      const list = await loadConversations(run.id);
+      if (!live || ticket !== load.current) return;
+      setConversations(list);
+      const latest = list[0];
+      if (!latest) return;
+      setActive(latest.id);
+      const messages = await loadMessages(latest.id);
+      if (live && ticket === load.current) setThread(messages);
+    })();
     return () => {
       live = false;
     };
@@ -138,22 +181,58 @@ export function ChatPanel({
       scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [thread, pending]);
 
+  async function openConversation(id: string) {
+    if (pending || id === active) return;
+    setActive(id);
+    setThread([]);
+    const ticket = ++load.current;
+    const messages = await loadMessages(id);
+    if (ticket === load.current) setThread(messages);
+  }
+
+  async function startConversation() {
+    if (pending) return;
+    setError(undefined);
+    try {
+      const created = await createConversation(run.id);
+      load.current++;
+      setConversations((current) => [created, ...current]);
+      setActive(created.id);
+      setThread([]);
+    } catch {
+      setError(
+        "Could not start a conversation. Check the runtime, then retry.",
+      );
+    }
+  }
+
   async function ask(question: string) {
     const text = question.trim();
     if (!text || pending) return;
     setError(undefined);
     setDraft("");
-    setThread((current) => [...current, { id: newId(), role: "user", text }]);
     setPending(true);
+    load.current++;
     const controller = new AbortController();
     abort.current = controller;
     try {
-      const response = await fetch(`/api/runs/${run.id}/ask/stream`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: text }),
-        signal: controller.signal,
-      });
+      let conversationId = active;
+      if (!conversationId) {
+        const created = await createConversation(run.id);
+        setConversations((current) => [created, ...current]);
+        setActive(created.id);
+        conversationId = created.id;
+      }
+      setThread((current) => [...current, { id: newId(), role: "user", text }]);
+      const response = await fetch(
+        `/api/conversations/${conversationId}/ask/stream`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: text }),
+          signal: controller.signal,
+        },
+      );
       if (!response.ok || !response.body) {
         const body: unknown = await response.json().catch(() => null);
         const message =
@@ -240,6 +319,7 @@ export function ChatPanel({
             : message,
         ),
       );
+      setConversations(await loadConversations(run.id));
     } catch (failure) {
       if (failure instanceof DOMException && failure.name === "AbortError") {
         setThread((current) => [
@@ -277,6 +357,34 @@ export function ChatPanel({
         </div>
         {mode && <span className="chart-window">{mode}</span>}
       </header>
+      <nav className="chat-rail" aria-label="Conversations">
+        <button
+          type="button"
+          className="chat-new"
+          onClick={() => void startConversation()}
+          disabled={pending}
+        >
+          New conversation
+        </button>
+        <ul>
+          {conversations.map((conversation) => (
+            <li key={conversation.id}>
+              <button
+                type="button"
+                className="chat-conversation"
+                aria-current={conversation.id === active ? "true" : undefined}
+                aria-label={`${conversation.title || "Untitled"}, ${conversation.messages} messages`}
+                onClick={() => void openConversation(conversation.id)}
+                disabled={pending}
+                title={conversation.title || "Untitled conversation"}
+              >
+                <span>{conversation.title || "Untitled"}</span>
+                <span className="chat-count">{conversation.messages}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
       <div
         className="chat-thread"
         ref={scroller}
@@ -323,12 +431,17 @@ export function ChatPanel({
                 <p className="chat-failed">{message.failed}</p>
               ) : (
                 <>
-                  <p>
+                  <Streamdown
+                    className="chat-markdown"
+                    mode={streaming === message.id ? "streaming" : "static"}
+                    isAnimating={streaming === message.id}
+                    plugins={plugins}
+                  >
                     {message.answer.answer}
-                    {streaming === message.id && (
-                      <span className="chat-caret" aria-hidden="true" />
-                    )}
-                  </p>
+                  </Streamdown>
+                  {streaming === message.id && (
+                    <span className="chat-caret" aria-hidden="true" />
+                  )}
                   <p className="chat-meta">
                     {[
                       message.answer.mode === "model"
