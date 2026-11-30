@@ -1,5 +1,6 @@
 export type Shipment = Record<string, unknown>;
 
+// Live review proof: this branch exists to exercise pull request review.
 export const probes = [
   {
     id: "legacy",
