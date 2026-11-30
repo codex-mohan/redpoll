@@ -550,9 +550,14 @@ pnpm verify
 breaking replays; they exclude browser load, GitHub, model latency and larger
 specs.
 
-Recorded replay evidence lives in [traces](traces/README.md). No paid model run,
-GitHub write or official Trap Pack execution is claimed here; external
-integrations are exercised only when credentials are configured.
+Recorded replay evidence lives in [traces](traces/README.md). The official
+Agentware Trap Pack, developer-workflow track, was executed twice —
+deterministically and live — and recorded in
+[tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md), including the one case
+that missed. Live model runs are recorded (planner `anthropic/claude-haiku-5.5`
+through OpenRouter, analyst `deepseek/deepseek-v4.1-flash-1017`). A live GitHub
+write is not claimed: pull request review and issue delivery are exercised
+against a mock API until `REDPOLL_REVIEW_TOKEN` is configured.
 
 ## Architecture
 
