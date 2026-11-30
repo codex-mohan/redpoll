@@ -3,12 +3,12 @@ import { renderOverview } from "./analytics.tsx";
 import { ChatPanel } from "./chat.tsx";
 import { enhanceSelects, refreshSelects } from "./dropdown.ts";
 import { renderInsights } from "./insights.tsx";
-import { elapsed, tone } from "./metrics.ts";
+import { duration, elapsed, tone } from "./metrics.ts";
 import { mount } from "./mount.ts";
 import { loadPreferences, motionMode, savePreferences } from "./prefs.ts";
 import type { Names, Run } from "./types.ts";
 
-type TabName = "overview" | "runs" | "insights" | "settings";
+type TabName = "overview" | "runs" | "ask" | "insights" | "settings";
 
 type RuntimeConfig = {
   mode: "mastra" | "compatible" | "offline";
@@ -17,6 +17,24 @@ type RuntimeConfig = {
   schedule: { cron: string; scenario: string } | null;
   tools: boolean;
   github: { repo?: string; mode?: string; configured: boolean };
+  review?: { configured: boolean; mapping: boolean; scenario?: string };
+  watch?: {
+    repos: Array<{
+      repo: string;
+      consumers: string[];
+      profile: string;
+      profilePresent: boolean;
+      checkout: string | null;
+      checkoutPresent: boolean;
+      indexedAt: string | null;
+      nodes: number;
+      edges: number;
+      graphPath: string;
+      graphPresent: boolean;
+    }>;
+    graphify: boolean;
+    defaultGraphPath: string;
+  };
   retention: number;
   chat: boolean;
   chatModel: string | null;
@@ -43,6 +61,7 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
 const tabNames: readonly TabName[] = [
   "overview",
   "runs",
+  "ask",
   "insights",
   "settings",
 ];
@@ -482,7 +501,89 @@ function paintHistory(): void {
 
 /* -------------------------------------------------------------- settings */
 
+function paintWatch(): void {
+  const state = config?.watch;
+  const repos = state?.repos ?? [];
+  text(
+    "watch-name",
+    repos.length === 0
+      ? "nothing"
+      : repos.length === 1
+        ? repos[0].repo
+        : `${repos.length} repositories`,
+  );
+  byId("watch-chip").dataset.state = repos.length ? "set" : "unset";
+  text("watch-state", repos.length ? `${repos.length} watched` : "Not set");
+  const consumers = byId<HTMLInputElement>("watch-consumers");
+  if (document.activeElement !== consumers && !consumers.value)
+    consumers.value = repos[0]?.consumers.join(", ") ?? "";
+  const checkout = byId<HTMLInputElement>("watch-checkout");
+  if (document.activeElement !== checkout && !checkout.value)
+    checkout.value = repos[0]?.checkout ?? "";
+  byId<HTMLButtonElement>("watch-index").disabled = repos.length === 0;
+
+  const list = byId("watch-repos");
+  list.replaceChildren(
+    ...repos.map(
+      ({
+        repo,
+        profile,
+        profilePresent,
+        checkout,
+        checkoutPresent,
+        nodes,
+        edges,
+        graphPresent,
+      }) => {
+        const row = document.createElement("li");
+        row.className = "watch-row";
+        row.dataset.repo = repo;
+        const main = document.createElement("div");
+        main.className = "watch-row-main";
+        const name = document.createElement("strong");
+        name.textContent = repo;
+        const path = document.createElement("span");
+        path.textContent = checkout ?? "no checkout";
+        main.append(name, path);
+        const meta = document.createElement("div");
+        meta.className = "watch-row-meta";
+        meta.textContent = [
+          checkoutPresent ? "checkout present" : "checkout missing",
+          profilePresent ? profile : `${profile} not declared`,
+          graphPresent
+            ? `${nodes} nodes · ${edges} edges`
+            : "graph not indexed",
+        ].join(" · ");
+        const actions = document.createElement("div");
+        actions.className = "watch-row-actions";
+        const reindex = document.createElement("button");
+        reindex.type = "button";
+        reindex.dataset.action = "index";
+        reindex.dataset.repo = repo;
+        reindex.textContent = "Reindex";
+        reindex.disabled = !state?.graphify || !checkoutPresent;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.dataset.action = "remove";
+        remove.dataset.repo = repo;
+        remove.textContent = "Remove";
+        actions.append(reindex, remove);
+        row.append(main, meta, actions);
+        return row;
+      },
+    ),
+  );
+  if (!repos.length) {
+    const empty = document.createElement("li");
+    empty.className = "watch-row watch-empty";
+    empty.textContent =
+      "No repository under watch. Add one to review its pull requests.";
+    list.append(empty);
+  }
+}
+
 function paintSettings(): void {
+  paintWatch();
   text("settings-mode", modeLabel());
   byId("settings-mode").dataset.mode = config?.mode ?? "";
   const github = config?.github;
@@ -502,6 +603,32 @@ function paintSettings(): void {
         ? `${github.repo ?? "configured"} · ${github.mode ?? "manual"}`
         : "not configured · local receipts only",
     ],
+    [
+      "Watching",
+      (config?.watch?.repos ?? []).length
+        ? (config?.watch?.repos ?? [])
+            .map(
+              ({ repo, profilePresent, profile }) =>
+                `${repo}${profilePresent ? "" : ` · no ${profile}`}`,
+            )
+            .join(" · ")
+        : "not set · add one in Watched repositories",
+    ],
+    [
+      "Code graph",
+      (config?.watch?.repos ?? []).some(({ graphPresent }) => graphPresent)
+        ? (config?.watch?.repos ?? [])
+            .filter(({ graphPresent }) => graphPresent)
+            .map(({ repo, nodes, edges }) => `${repo}: ${nodes}/${edges}`)
+            .join(" · ")
+        : "not indexed",
+    ],
+    [
+      "Review",
+      config?.review?.configured
+        ? `comments enabled · ${config.review.scenario ?? "removed"}`
+        : "mapping only · set REDPOLL_REVIEW_TOKEN to comment",
+    ],
     ["Retention", `${config?.retention ?? 48} runs`],
     ["Hosted mode", config?.hosted ? "yes · session scoped" : "no · loopback"],
     ["Data", config?.dataDir ?? "—"],
@@ -516,6 +643,89 @@ function paintSettings(): void {
     }),
   );
 }
+
+byId<HTMLButtonElement>("watch-chip").addEventListener("click", () =>
+  selectTab("settings"),
+);
+
+async function refreshWatch(): Promise<void> {
+  const state = await request<RuntimeConfig["watch"]>("/api/watch");
+  config = { ...(config as RuntimeConfig), watch: state };
+  paintSettings();
+}
+
+byId<HTMLButtonElement>("watch-add").addEventListener("click", () =>
+  act(async () => {
+    const repo = byId<HTMLInputElement>("watch-repo").value.trim();
+    if (!repo) {
+      text("watch-status", "Enter owner/repository.");
+      return;
+    }
+    const consumers = byId<HTMLInputElement>("watch-consumers")
+      .value.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const checkout = byId<HTMLInputElement>("watch-checkout").value.trim();
+    text("watch-status", `Adding ${repo}…`);
+    await request("/api/watch", { repo, consumers, checkout });
+    await refreshWatch();
+    const watched = config?.watch?.repos?.find(
+      ({ repo: name }) => name === repo,
+    );
+    text(
+      "watch-status",
+      watched?.checkoutPresent
+        ? `${repo} is watched. ${watched.profilePresent ? "Its declared checks drive reviews." : `It has no ${watched.profile} yet.`}`
+        : `${repo} is watched. Clone it to ${watched?.checkout} before reviewing.`,
+    );
+  }),
+);
+
+byId<HTMLButtonElement>("watch-index").addEventListener("click", () =>
+  act(async () => {
+    text("watch-status", "Indexing the watched checkouts with Graphify…");
+    try {
+      const result = await request<{
+        indexed: Array<{ repo: string; detail: string }>;
+      }>("/api/watch/index", {}, 300_000);
+      await refreshWatch();
+      text(
+        "watch-status",
+        result.indexed.map(({ detail }) => detail).join(" ") ||
+          "Nothing to index.",
+      );
+    } catch (error) {
+      text("watch-status", (error as Error).message);
+    }
+  }),
+);
+
+byId("watch-repos").addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest("button");
+  if (!(button instanceof HTMLButtonElement)) return;
+  const repo = button.dataset.repo;
+  if (!repo) return;
+  if (button.dataset.action === "remove")
+    void act(async () => {
+      text("watch-status", `Removing ${repo}…`);
+      await request("/api/watch/remove", { repo });
+      await refreshWatch();
+      text("watch-status", `${repo} is no longer watched.`);
+    });
+  else
+    void act(async () => {
+      text("watch-status", `Indexing ${repo}…`);
+      try {
+        const result = await request<{
+          indexed: Array<{ detail: string }>;
+        }>("/api/watch/index", { repo }, 300_000);
+        await refreshWatch();
+        text("watch-status", result.indexed[0]?.detail ?? "Indexed.");
+      } catch (error) {
+        text("watch-status", (error as Error).message);
+      }
+    });
+});
 
 byId<HTMLButtonElement>("probe-route").addEventListener("click", () =>
   act(async () => {
@@ -604,9 +814,14 @@ byId<HTMLSelectElement>("pref-scenario").addEventListener("change", (event) => {
 
 /* ----------------------------------------------------------------- paint */
 
-function paintFacts(): void {
-  text("fact-scenarios", String(Object.keys(scenarios).length || 0));
-  text("fact-plan", modeLabel().toLowerCase());
+function paintHeader(): void {
+  const id = selected?.scenario ?? byId<HTMLSelectElement>("scenario").value;
+  const ms = selected ? elapsed(selected) : undefined;
+  text("run-scenario", scenarios[id] ?? (id || "—"));
+  text(
+    "run-duration",
+    selected?.status === "Running" ? "running" : duration(ms),
+  );
 }
 
 function paint(): void {
@@ -614,15 +829,42 @@ function paint(): void {
   paintEvidence();
   paintPlanner();
   paintHistory();
-  paintFacts();
+  paintHeader();
   paintSettings();
   if (activeTab === "overview")
-    renderOverview(history, selected, scenarios, openRun, locked());
+    renderOverview(
+      history,
+      selected,
+      scenarios,
+      openRun,
+      locked(),
+      config?.watch?.repos ?? [],
+    );
   if (activeTab === "insights") renderInsights(history, scenarios);
-  if (activeTab === "runs") {
+  if (activeTab === "ask") {
     const chat = byId("chat");
     chat.hidden = !selected;
-    if (selected)
+    if (selected) {
+      text("ask-run-title", `Ask about ${selected.id.slice(0, 8)}`);
+      const rows: Array<[string, string]> = [
+        ["Run", selected.id],
+        ["Scenario", scenarios[selected.scenario] ?? selected.scenario],
+        ["Verdict", selected.status],
+        [
+          "Watching",
+          (config?.watch?.repos ?? []).map(({ repo }) => repo).join(" · ") ||
+            "nothing",
+        ],
+      ];
+      byId("ask-run").replaceChildren(
+        ...rows.flatMap(([label, value]) => {
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const detail = document.createElement("dd");
+          detail.textContent = value;
+          return [term, detail];
+        }),
+      );
       mount(
         "chat",
         <MotionConfig reducedMotion={motionMode()}>
@@ -633,6 +875,7 @@ function paint(): void {
           />
         </MotionConfig>,
       );
+    }
   }
 }
 
@@ -734,7 +977,7 @@ async function connect(): Promise<void> {
     retry.hidden = false;
     retry.disabled = false;
     paintPlanner();
-    paintFacts();
+    paintHeader();
     return;
   }
   retry.hidden = true;

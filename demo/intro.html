@@ -148,6 +148,21 @@
     .pipe .arrow {
       color: var(--line);
     }
+    .chips {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      margin: 26px 0 0;
+      font-size: 15px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      animation: rise 1s 5.2s ease both;
+    }
+    .chips b {
+      color: var(--amber);
+      font-weight: 400;
+    }
     .features {
       margin-top: auto;
       display: grid;
@@ -280,6 +295,36 @@
         transform: translateX(100%);
       }
     }
+    .mark {
+      width: 132px;
+      height: 132px;
+      margin: 0 0 18px;
+      animation: rise 0.9s 0.9s ease both;
+    }
+    .mark path {
+      stroke-dasharray: 620;
+      stroke-dashoffset: 620;
+      animation: draw 1.5s 1.1s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    }
+    .mark rect.dot {
+      opacity: 0;
+      animation: pop 0.5s 2.3s cubic-bezier(0.2, 1.4, 0.4, 1) forwards;
+    }
+    @keyframes draw {
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+    @keyframes pop {
+      from {
+        opacity: 0;
+        transform: scale(0.4);
+      }
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
     @keyframes blink {
       50% {
         opacity: 0.2;
@@ -292,16 +337,38 @@
       <div class="grid"></div>
       <div class="hatch"></div>
       <div class="eyebrow"><b>▚</b> Agentware / Developer Workflow</div>
+      <svg
+        class="mark"
+        viewBox="0 0 512 512"
+        role="img"
+        aria-label="Redpoll monogram"
+      >
+        <path
+          d="M176 380V236a104 104 0 0 1 104-104h24"
+          fill="none"
+          stroke="#f2eee2"
+          stroke-width="60"
+          stroke-linecap="butt"
+        />
+        <rect
+          class="dot"
+          x="288"
+          y="120"
+          width="44"
+          height="44"
+          fill="#ff7578"
+        />
+        <rect x="146" y="352" width="60" height="28" fill="#e3b878" />
+      </svg>
       <h1 class="title">REDPOLL</h1>
       <p class="lede">
         Provider releases break consumers that nobody changed. Redpoll
         <b>proves</b> which one, and files one issue.
       </p>
-      <div class="pipe">
-        <span class="box">2 specs</span><span class="arrow">──&gt;</span>
-        <span class="box">2 checks</span><span class="arrow">──&gt;</span>
-        <span class="box">old / current</span><span class="arrow">──&gt;</span>
-        <span class="box">receipt</span>
+      <div class="chips" aria-hidden="true">
+        <span>watch</span><b>→</b><span>declared checks</span><b>→</b
+        ><span>replay</span><b>→</b><span>verdict</span><b>→</b
+        ><span>receipt</span>
       </div>
       <div class="features">
         <article class="card">
@@ -322,18 +389,18 @@
         </article>
         <article class="card">
           <i></i>
-          <h3>Planner with tools</h3>
+          <h3>Watched repositories</h3>
           <p>
-            Mastra ranks the checks through four read-only tools. The verdict
-            stays deterministic.
+            Each checkout declares its own checks in a profile. Its code graph
+            maps a pull request onto them.
           </p>
         </article>
         <article class="card">
           <i></i>
-          <h3>Unattended</h3>
+          <h3>Analyst and agents</h3>
           <p>
-            Cron trigger, stop that cancels mid-flight, and a timestamped trace
-            for every run.
+            A streaming analyst with read-only run, project and repository
+            tools, and an MCP server for coding agents.
           </p>
         </article>
       </div>

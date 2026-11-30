@@ -64,6 +64,20 @@ The console is a dense, evidence-first dashboard, not a landing page.
 4. Fingerprint repository, provider, operation, change and probe identity. Persist an outbox entry before posting, serialize writes per fingerprint, reconcile ambiguous outcomes against the remote marker, and read back the issue URL. Cancellation aborts probes and gates queued writes.
 5. Browser requests stay on the runtime origin. The hosted deployment uses an isolated fixture with session-scoped history and receipts. No public endpoint may accept arbitrary repositories, URLs or commands. Keep per-session and global run budgets, a concurrency limit and request deadlines.
 
+## Watched repository and pull request review
+
+`apps/runtime/watch.ts` holds the repository under watch as runtime state in SQLite:
+`repo`, `consumers`, `checkout` and the resolved `graphPath`. The console sets it in
+Settings; `REDPOLL_WATCH_REPO` and `REDPOLL_WATCH_PATH` only seed the first boot.
+`GET /api/watch`, `POST /api/watch` and `POST /api/watch/index` are the surface.
+
+`packages/github/review.ts` maps a pull request onto the registered consumers and keeps
+one comment per pull request updated in place, keyed by a `<!-- redpoll:review:owner/repo#n -->`
+marker and a head-SHA fingerprint. Rules: a pull request from another repository is refused;
+a replay only starts when a registered consumer is touched; commenting needs
+`REDPOLL_REVIEW_TOKEN` (falls back to `REDPOLL_GITHUB_TOKEN`); `dry` maps without a token.
+Hosted mode refuses review credentials like every other credential.
+
 ## Code graph
 
 `packages/review/graph.ts` reads `graphify-out/graph.json`, produced by Graphify's

@@ -1,16 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { fieldDelta, object, readJsonObject, responseFields } from "./http.ts";
 
-type Scalar = string | number | boolean | null;
-type Target = { spec: string; request: string };
-type Check = { name: string; fields: string[]; equals: Scalar };
-type Profile = {
+export type Scalar = string | number | boolean | null;
+export type Target = { spec: string; request: string };
+export type Check = { name: string; fields: string[]; equals: Scalar };
+export type Profile = {
   name: string;
   operation: string;
   previous: Target;
   current: Target;
   checks: Check[];
 };
+export type DeclaredProfile = Omit<Profile, "previous" | "current">;
 
 function endpoint(value: unknown): URL {
   if (typeof value !== "string")
@@ -43,23 +44,27 @@ function target(value: unknown, label: string): Target {
   return { spec: spec.href, request: request.href };
 }
 
-export async function loadProfile(path: string): Promise<Profile> {
-  const data = object(JSON.parse(await readFile(path, "utf8")));
-  if (!data || typeof data.name !== "string" || !data.name.trim())
+/**
+ * A repository declares what it reads in `redpoll.profile.json`: the operation
+ * and the ordered field fallbacks with the value it expects. Those declarations
+ * drive the verdict for a pull request review, so the watched repository — not
+ * a Redpoll fixture — owns the assertion.
+ */
+export function parseDeclaredProfile(data: unknown): DeclaredProfile {
+  const input = object(data);
+  if (!input || typeof input.name !== "string" || !input.name.trim())
     throw new Error("Profile name is required.");
-  if (typeof data.operation !== "string" || !data.operation.startsWith("/")) {
+  if (typeof input.operation !== "string" || !input.operation.startsWith("/"))
     throw new Error(
       "Operation must be an OpenAPI path such as /shipments/{id}.",
     );
-  }
   if (
-    !Array.isArray(data.checks) ||
-    !data.checks.length ||
-    data.checks.length > 20
-  ) {
+    !Array.isArray(input.checks) ||
+    !input.checks.length ||
+    input.checks.length > 20
+  )
     throw new Error("Define between one and 20 checks.");
-  }
-  const checks = data.checks.map((value, index) => {
+  const checks = input.checks.map((value, index) => {
     const check = object(value);
     if (
       !check ||
@@ -89,12 +94,35 @@ export async function loadProfile(path: string): Promise<Profile> {
   });
   if (new Set(checks.map(({ name }) => name)).size !== checks.length)
     throw new Error("Check names must be unique.");
+  return { name: input.name, operation: input.operation, checks };
+}
+
+export async function loadProfile(path: string): Promise<Profile> {
+  const data = object(JSON.parse(await readFile(path, "utf8")));
+  if (!data) throw new Error("Profile must be a JSON object.");
+  const declared = parseDeclaredProfile(data);
   return {
-    name: data.name,
-    operation: data.operation,
+    ...declared,
     previous: target(data.previous, "Previous release"),
     current: target(data.current, "Current release"),
-    checks,
+  };
+}
+
+/** Point a declared profile at the provider versions the runtime is replaying. */
+export function profileTargets(
+  base: string,
+  scenario: string,
+): Pick<Profile, "previous" | "current"> {
+  const spec = (version: string) => `${base}/${version}/openapi.json`;
+  return {
+    previous: {
+      spec: spec("previous"),
+      request: `${base}/previous/shipments/demo`,
+    },
+    current: {
+      spec: spec(scenario),
+      request: `${base}/${scenario}/shipments/demo`,
+    },
   };
 }
 

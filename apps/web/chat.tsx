@@ -58,6 +58,46 @@ function load(id: string): Message[] {
   }
 }
 
+type Stored = {
+  seq: number;
+  role: "user" | "analyst";
+  at: string;
+  text?: string;
+  answer?: Answer;
+  toolCalls?: string[];
+};
+
+/** The server keeps the conversation, so it survives a restart and a new tab. */
+async function history(id: string): Promise<Message[]> {
+  try {
+    const response = await fetch(`/api/runs/${id}/chat`);
+    if (!response.ok) return load(id);
+    const stored: unknown = await response.json();
+    if (!Array.isArray(stored)) return load(id);
+    return (stored as Stored[]).flatMap<Message>((entry) => {
+      if (entry.role === "user" && typeof entry.text === "string")
+        return [{ id: `s${entry.seq}`, role: "user", text: entry.text }];
+      if (entry.role === "analyst" && entry.answer)
+        return [
+          {
+            id: `s${entry.seq}`,
+            role: "analyst",
+            answer: {
+              ...entry.answer,
+              toolCalls: (entry.toolCalls ?? []).map((name, index) => ({
+                name,
+                id: `${name}-${index}`,
+              })),
+            },
+          },
+        ];
+      return [];
+    });
+  } catch {
+    return load(id);
+  }
+}
+
 export function ChatPanel({
   run,
   chatEnabled,
@@ -67,6 +107,7 @@ export function ChatPanel({
 }) {
   const reduce = useReducedMotion();
   const [thread, setThread] = useState<Message[]>(() => load(run.id));
+  const [streaming, setStreaming] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -78,6 +119,16 @@ export function ChatPanel({
   useEffect(() => {
     sessionStorage.setItem(storageKey(run.id), JSON.stringify(thread));
   }, [run.id, thread]);
+
+  useEffect(() => {
+    let live = true;
+    void history(run.id).then((messages) => {
+      if (live && messages.length) setThread(messages);
+    });
+    return () => {
+      live = false;
+    };
+  }, [run.id]);
 
   // Re-pin the view when the thread grows. The values themselves are not read
   // here, only their change matters.
@@ -97,14 +148,14 @@ export function ChatPanel({
     const controller = new AbortController();
     abort.current = controller;
     try {
-      const response = await fetch(`/api/runs/${run.id}/ask`, {
+      const response = await fetch(`/api/runs/${run.id}/ask/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: text }),
         signal: controller.signal,
       });
-      const body: unknown = await response.json();
-      if (!response.ok) {
+      if (!response.ok || !response.body) {
+        const body: unknown = await response.json().catch(() => null);
         const message =
           body && typeof body === "object" && "error" in body
             ? String(body.error)
@@ -121,18 +172,74 @@ export function ChatPanel({
         ]);
         return;
       }
-      const parsed = body as Answer & { toolCalls?: { name: string }[] };
+
+      const id = newId();
+      setStreaming(id);
+      setThread((current) => [
+        ...current,
+        {
+          id,
+          role: "analyst",
+          answer: { answer: "", mode: "model", durationMs: 0 },
+        },
+      ]);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let live = "";
+      let done: Answer | undefined;
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const payload = frame.startsWith("data: ") ? frame.slice(6) : frame;
+          if (payload.trim()) {
+            const event = JSON.parse(payload) as
+              | { type: "text"; text: string }
+              | { type: "done"; answer: Answer }
+              | { type: "error"; message: string };
+            if (event.type === "text") {
+              live += event.text;
+              setThread((current) =>
+                current.map((message) =>
+                  message.id === id && message.role === "analyst"
+                    ? {
+                        ...message,
+                        answer: { ...message.answer, answer: live },
+                      }
+                    : message,
+                ),
+              );
+            } else if (event.type === "done") {
+              done = event.answer;
+            } else {
+              throw new Error(event.message);
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+      if (!done) throw new Error("The analyst stream ended early.");
+      const parsed = done as Answer & { toolCalls?: { name: string }[] };
       const answer: Answer = {
         ...parsed,
+        answer: parsed.answer || live,
         toolCalls: parsed.toolCalls?.map((call, index) => ({
           name: call.name,
           id: `${call.name}-${index}`,
         })),
       };
-      setThread((current) => [
-        ...current,
-        { id: newId(), role: "analyst", answer },
-      ]);
+      setThread((current) =>
+        current.map((message) =>
+          message.id === id && message.role === "analyst"
+            ? { ...message, answer }
+            : message,
+        ),
+      );
     } catch (failure) {
       if (failure instanceof DOMException && failure.name === "AbortError") {
         setThread((current) => [
@@ -149,6 +256,7 @@ export function ChatPanel({
       }
     } finally {
       abort.current = undefined;
+      setStreaming(undefined);
       setPending(false);
     }
   }
@@ -186,7 +294,7 @@ export function ChatPanel({
           <div className="chat-empty">
             <p className="muted">
               {chatEnabled
-                ? "Ask what happened, why it failed, or what was filed."
+                ? "Ask about this run, the watched repositories, or read a file from a checkout."
                 : "No model is configured, so answers are the recorded facts."}
             </p>
             <ul className="chat-suggestions">
@@ -215,7 +323,12 @@ export function ChatPanel({
                 <p className="chat-failed">{message.failed}</p>
               ) : (
                 <>
-                  <p>{message.answer.answer}</p>
+                  <p>
+                    {message.answer.answer}
+                    {streaming === message.id && (
+                      <span className="chat-caret" aria-hidden="true" />
+                    )}
+                  </p>
                   <p className="chat-meta">
                     {[
                       message.answer.mode === "model"

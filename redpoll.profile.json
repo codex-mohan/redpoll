@@ -1,0 +1,16 @@
+{
+  "name": "shipment reader",
+  "operation": "/shipments/{id}",
+  "checks": [
+    {
+      "name": "legacy shipment reader",
+      "fields": ["state"],
+      "equals": "in_transit"
+    },
+    {
+      "name": "compatibility reader",
+      "fields": ["status", "state"],
+      "equals": "in_transit"
+    }
+  ]
+}

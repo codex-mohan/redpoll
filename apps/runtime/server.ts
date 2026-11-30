@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import {
   createServer,
   type IncomingMessage,
@@ -7,23 +7,40 @@ import {
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { createProvider } from "../../fixtures/provider.ts";
 import { isScenario, scenarios } from "../../fixtures/scenarios.ts";
+import {
+  checkProfile,
+  parseDeclaredProfile,
+  profileTargets,
+} from "../../packages/contracts/profile.ts";
+import { createRedactor, redact } from "../../packages/contracts/redact.ts";
 import {
   createGitHubDelivery,
   githubConfig,
 } from "../../packages/github/delivery.ts";
-import { createChatResponder } from "../../packages/planner/chat.ts";
+import {
+  createPullReviewer,
+  parsePullUrl,
+} from "../../packages/github/review.ts";
+import {
+  createChatResponder,
+  type ProjectContext,
+} from "../../packages/planner/chat.ts";
 import {
   createRankers,
   modelRoutes,
   resolveModels,
 } from "../../packages/planner/mastra.ts";
 import { createPlanner, plannerConfig } from "../../packages/planner/plan.ts";
+import { createRepoReader } from "../../packages/planner/repo.ts";
+import { loadGraph } from "../../packages/review/graph.ts";
 import { issueReceipt } from "../web/receipt.ts";
-import { credentialConflict } from "./config.ts";
+import { credentialConflict, reviewConfig } from "./config.ts";
 import { demoOrigin, demoSessions } from "./demo-session.ts";
 import { createReplay, type Run } from "./replay.ts";
+import { createWatch } from "./watch.ts";
 import { cronSchedule, startTriggers } from "./workflow.ts";
 
 const loopback = "127.0.0.1";
@@ -66,8 +83,65 @@ const chatModels = chatEnabled
     ? resolveModels({ ...process.env, REDPOLL_MODELS: chatRoute })
     : resolveModels(process.env)
   : [];
+const repoReader = createRepoReader(() =>
+  watch
+    .state()
+    .repos.flatMap(({ repo, checkout, checkoutPresent }) =>
+      checkoutPresent && checkout ? [{ repo, root: checkout }] : [],
+    ),
+);
+const projectSnapshot = (): ProjectContext => ({
+  mode: runtimeConfig.mode,
+  models: runtimeConfig.models,
+  schedule: runtimeConfig.schedule,
+  runs: replay
+    .list()
+    .slice(0, 20)
+    .map((run) => ({
+      id: run.id,
+      scenario: run.scenario,
+      status: run.status,
+      at: run.events[0]?.at ?? "",
+      issueId: run.issue?.id,
+    })),
+  repos: watch
+    .state()
+    .repos.map(
+      ({
+        repo,
+        checkout,
+        checkoutPresent,
+        consumers,
+        profile,
+        profilePresent,
+        nodes,
+        edges,
+      }) => ({
+        repo,
+        checkout,
+        checkoutPresent,
+        consumers,
+        profile,
+        profilePresent,
+        nodes,
+        edges,
+        checks: (() => {
+          if (!checkoutPresent || !checkout) return null;
+          try {
+            const file = join(checkout, profile);
+            if (!existsSync(file)) return null;
+            return parseDeclaredProfile(JSON.parse(readFileSync(file, "utf8")))
+              .checks;
+          } catch {
+            return null;
+          }
+        })(),
+      }),
+    ),
+});
 const respond = createChatResponder(chatModels, {
   tools: process.env.REDPOLL_TOOLS?.trim().toLowerCase() !== "off",
+  context: () => ({ project: projectSnapshot(), reader: repoReader }),
 });
 const chatBudget = new Map<string, number>();
 const CHAT_PER_RUN = 10;
@@ -79,7 +153,89 @@ function spendChat(key: string, limit: number): boolean {
   if (chatBudget.size > 2000) chatBudget.clear();
   return true;
 }
+const provider = createProvider();
+await new Promise<void>((ready, fail) => {
+  provider.once("error", fail).listen(0, loopback, ready);
+});
+const replay = createReplay(
+  db,
+  `http://${loopback}:${(provider.address() as AddressInfo).port}`,
+  github,
+  planner,
+);
 const schedule = publicOrigin ? undefined : cronSchedule(process.env);
+const reviewSettings = reviewConfig(process.env, Boolean(publicOrigin));
+const watch = createWatch({
+  database: db,
+  dataDir: data,
+  defaultGraphPath: fileURLToPath(
+    new URL("../../graphify-out/graph.json", import.meta.url),
+  ),
+  seedRepos: process.env.REDPOLL_WATCH_REPO?.trim() || undefined,
+  seedCheckout: process.env.REDPOLL_WATCH_PATH?.trim() || undefined,
+});
+const reviewScenario = reviewSettings?.scenario ?? "removed";
+const providerBase = `http://${loopback}:${(provider.address() as AddressInfo).port}`;
+const reviewer = createPullReviewer({
+  token: reviewSettings?.token,
+  database: db,
+  graph: (ref) => loadGraph(watch.graphPathFor(`${ref.owner}/${ref.repo}`)),
+  consumers: (ref) => watch.consumersFor(`${ref.owner}/${ref.repo}`),
+  scope: (ref) => watch.has(`${ref.owner}/${ref.repo}`),
+  scenario: reviewScenario,
+  replay: async (ref, signal) => {
+    const name = `${ref.owner}/${ref.repo}`;
+    const watched = watch.get(name);
+    if (!watched) throw new Error(`${name} is not under watch.`);
+    if (!watched.checkout || !watched.checkoutPresent)
+      throw new Error(`No checkout for ${name} at ${watched.checkout}.`);
+    const profilePath = join(watched.checkout, watched.profile);
+    if (!existsSync(profilePath))
+      throw new Error(
+        `${name} does not declare ${watched.profile}, so there is nothing to replay.`,
+      );
+    let declared: ReturnType<typeof parseDeclaredProfile>;
+    try {
+      declared = parseDeclaredProfile(
+        JSON.parse(readFileSync(profilePath, "utf8")),
+      );
+    } catch (error) {
+      throw new Error(
+        `${watched.profile}: ${error instanceof Error ? error.message : "invalid"}`,
+      );
+    }
+    const report = await checkProfile(
+      {
+        ...declared,
+        ...profileTargets(providerBase, reviewScenario),
+      },
+      signal,
+    );
+    return {
+      profile: declared.name,
+      operation: report.operation,
+      status: report.status,
+      changes: report.changes,
+      checks: report.checks.map(
+        ({
+          name: check,
+          previousField,
+          currentField,
+          before,
+          after,
+          confirmed,
+        }) => ({
+          name: check,
+          previousField,
+          currentField,
+          before,
+          after,
+          confirmed,
+        }),
+      ),
+    };
+  },
+});
 const runtimeConfig = {
   mode: routes.length ? "mastra" : compatible ? "compatible" : "offline",
   models: compatible ? [compatible.model] : routes.map(({ id }) => id),
@@ -91,23 +247,18 @@ const runtimeConfig = {
   github: settings
     ? { repo: settings.repo, mode: settings.mode, configured: true }
     : { configured: false },
+  review: {
+    configured: Boolean(reviewSettings?.token),
+    mapping: true,
+    scenario: reviewScenario,
+  },
+  watch: watch.state(),
   retention: 48,
   chat: chatEnabled && chatModels.length > 0,
   chatModel: chatModels[0]?.id ?? null,
   dataDir: publicOrigin ? null : data,
   hosted: Boolean(publicOrigin),
 };
-
-const provider = createProvider();
-await new Promise<void>((ready, fail) => {
-  provider.once("error", fail).listen(0, loopback, ready);
-});
-const replay = createReplay(
-  db,
-  `http://${loopback}:${(provider.address() as AddressInfo).port}`,
-  github,
-  planner,
-);
 const triggers = schedule ? await startTriggers(replay, schedule) : undefined;
 if (schedule)
   console.log(
@@ -137,6 +288,13 @@ const assets = new Map<string, readonly [string, Buffer]>([
       readFileSync(
         new URL("../../fixtures/shipment-probes.ts", import.meta.url),
       ),
+    ],
+  ],
+  [
+    "/favicon.svg",
+    [
+      "image/svg+xml",
+      readFileSync(new URL("../web/favicon.svg", import.meta.url)),
     ],
   ],
   [
@@ -188,6 +346,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const origin = publicOrigin?.origin ?? `http://${authority}`;
   const session = sessions?.identify(req);
   const path = req.url ?? "/";
+  // The hosted fixture is a read-only demo: no watch changes, no reviews.
+  if (
+    sessions &&
+    (path.startsWith("/api/watch") || path.startsWith("/api/review"))
+  ) {
+    json(res, 404, { error: "Route not found." });
+    return;
+  }
   if (req.method === "GET" && path === "/healthz") {
     json(res, 200, { status: "ok" });
     return;
@@ -230,8 +396,21 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       json(res, 200, runtimeConfig);
       return;
     }
+    if (path === "/api/watch") {
+      json(res, 200, watch.state());
+      return;
+    }
     if (path === "/api/scenarios") {
       json(res, 200, scenarios);
+      return;
+    }
+    const chatPath = /^\/api\/runs\/([a-f\d-]+)\/chat$/.exec(path);
+    if (chatPath) {
+      if (!canRead(chatPath[1])) {
+        json(res, 404, { error: "Run not found." });
+        return;
+      }
+      json(res, 200, replay.get(chatPath[1]) ? replay.chat(chatPath[1]) : []);
       return;
     }
     const draftPath = /^\/api\/runs\/([a-f\d-]+)\/github-draft$/.exec(path);
@@ -317,10 +496,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const stopPath = /^\/api\/runs\/([a-f\d-]+)\/stop$/.exec(path);
     const publishPath = /^\/api\/runs\/([a-f\d-]+)\/publish$/.exec(path);
     const askPath = /^\/api\/runs\/([a-f\d-]+)\/ask$/.exec(path);
+    const askStreamPath = /^\/api\/runs\/([a-f\d-]+)\/ask\/stream$/.exec(path);
     const probePath = path === "/api/planner/probe";
+    const reviewPath = path === "/api/review";
+    const watchPath = path === "/api/watch";
+    const indexPath = path === "/api/watch/index";
+    const watchRemovePath = path === "/api/watch/remove";
     if (
       probePath ||
+      reviewPath ||
+      watchPath ||
+      indexPath ||
+      watchRemovePath ||
       askPath ||
+      askStreamPath ||
       path === "/api/provider/release" ||
       stopPath ||
       publishPath
@@ -332,6 +521,93 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         json(res, 400, {
           error: error instanceof Error ? error.message : "Invalid request.",
         });
+        return;
+      }
+      if (askStreamPath) {
+        if (!canRead(askStreamPath[1])) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        const run = replay.get(askStreamPath[1]);
+        if (!run) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        if (run.status === "Running" || run.publishing) {
+          json(res, 409, {
+            error: "Wait for the verdict before asking about this run.",
+          });
+          return;
+        }
+        if (!chatEnabled) {
+          json(res, 503, { error: "Chat is disabled on this runtime." });
+          return;
+        }
+        const raw = (input as { question?: unknown } | null)?.question;
+        const question = typeof raw === "string" ? raw.trim() : "";
+        if (question.length < 3 || question.length > 300) {
+          json(res, 400, {
+            error: "Ask a question between 3 and 300 characters.",
+          });
+          return;
+        }
+        const sessionKey = session ?? "local";
+        if (
+          !spendChat(`run:${sessionKey}:${run.id}`, CHAT_PER_RUN) ||
+          !spendChat(`session:${sessionKey}`, CHAT_PER_SESSION)
+        ) {
+          json(res, 429, {
+            error: "Question limit reached for this run. Start a new replay.",
+          });
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-store, no-transform",
+          "X-Accel-Buffering": "no",
+        });
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        const send = (event: unknown) =>
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        const redactor = createRedactor();
+        try {
+          replay.appendChat(run.id, "user", { text: redact(question) });
+          for await (const event of respond.stream(
+            run,
+            question,
+            controller.signal,
+          )) {
+            if (event.type === "text") {
+              const text = redactor.push(event.text);
+              if (text) send({ type: "text", text });
+              continue;
+            }
+            if (event.type === "done") {
+              const tail = redactor.flush();
+              if (tail) send({ type: "text", text: tail });
+              const { answer, ...rest } = event.answer;
+              const safe = {
+                ...rest,
+                answer: redact(answer),
+              };
+              send({ type: "done", answer: safe });
+              replay.appendChat(run.id, "analyst", {
+                answer: safe,
+                toolCalls: (rest.toolCalls ?? []).map(({ name }) => name),
+              });
+              continue;
+            }
+            send(event);
+          }
+        } catch (error) {
+          send({
+            type: "error",
+            message:
+              error instanceof Error ? error.message : "The analyst failed.",
+          });
+        }
+        res.end();
         return;
       }
       if (askPath) {
@@ -378,11 +654,121 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
             question,
             AbortSignal.timeout(25_000),
           );
-          json(res, 200, answer);
+          const safe = { ...answer, answer: redact(answer.answer) };
+          replay.appendChat(run.id, "user", { text: redact(question) });
+          replay.appendChat(run.id, "analyst", safe);
+          json(res, 200, safe);
         } catch (error) {
           json(res, 502, {
             error:
               error instanceof Error ? error.message : "The analyst failed.",
+          });
+        }
+        return;
+      }
+      if (watchPath) {
+        const payload = input as {
+          repo?: unknown;
+          checkout?: unknown;
+          consumers?: unknown;
+        } | null;
+        const repo =
+          typeof payload?.repo === "string" && payload.repo.trim()
+            ? payload.repo
+            : null;
+        const consumers = Array.isArray(payload?.consumers)
+          ? payload.consumers.filter(
+              (entry): entry is string => typeof entry === "string",
+            )
+          : undefined;
+        try {
+          json(
+            res,
+            200,
+            repo
+              ? watch.add(repo, {
+                  checkout:
+                    typeof payload?.checkout === "string" &&
+                    payload.checkout.trim()
+                      ? payload.checkout
+                      : undefined,
+                  consumers,
+                })
+              : watch.state(),
+          );
+        } catch (error) {
+          json(res, 400, {
+            error: error instanceof Error ? error.message : "Invalid watch.",
+          });
+        }
+        return;
+      }
+      if (watchRemovePath) {
+        const name = (input as { repo?: unknown } | null)?.repo;
+        if (typeof name !== "string") {
+          json(res, 400, { error: "Provide the repository to remove." });
+          return;
+        }
+        try {
+          json(res, 200, watch.remove(name));
+        } catch (error) {
+          json(res, 400, {
+            error:
+              error instanceof Error ? error.message : "Invalid repository.",
+          });
+        }
+        return;
+      }
+      if (indexPath) {
+        const only = (input as { repo?: unknown } | null)?.repo;
+        try {
+          json(
+            res,
+            200,
+            watch.index(typeof only === "string" ? only : undefined),
+          );
+        } catch (error) {
+          json(res, 409, {
+            error: error instanceof Error ? error.message : "Indexing failed.",
+          });
+        }
+        return;
+      }
+      if (reviewPath) {
+        const raw = (input as { url?: unknown } | null)?.url;
+        const dry = Boolean((input as { dry?: unknown } | null)?.dry);
+        const value = typeof raw === "string" ? raw.trim() : "";
+        if (value.length < 10 || value.length > 300) {
+          json(res, 400, {
+            error: "Provide a github.com pull request URL.",
+          });
+          return;
+        }
+        let ref: ReturnType<typeof parsePullUrl>;
+        try {
+          ref = parsePullUrl(value);
+        } catch (error) {
+          json(res, 400, {
+            error: error instanceof Error ? error.message : "Invalid URL.",
+          });
+          return;
+        }
+        try {
+          if (dry) {
+            json(res, 200, await reviewer.map(ref));
+            return;
+          }
+          if (!reviewSettings) {
+            json(res, 503, {
+              error: "Set REDPOLL_REVIEW_TOKEN to comment on pull requests.",
+            });
+            return;
+          }
+          json(res, 200, await reviewer.review(ref));
+        } catch (error) {
+          json(res, 502, {
+            error:
+              error instanceof Error ? error.message : "The review failed.",
           });
         }
         return;

@@ -61,3 +61,7 @@ Known gap: payload text is echoed into the issue draft as evidence, so a hostile
 `pnpm test` covers replay, restart recovery, cancellation, duplicate requests, provider 503 responses, failed baselines, model response validation, tool-loop execution and ambiguous GitHub writes. `pnpm trap-pack` regenerates the hostile-input report. `pnpm test:e2e` covers the browser flow, session isolation, origin validation and the dashboard at desktop and mobile widths.
 
 Live external integrations are exercised only when credentials are configured. No paid model run, GitHub write or official Trap Pack execution is claimed without recorded evidence.
+
+## Analyst tool boundary
+
+The run analyst is a Mastra agent whose tools are fixed at construction time: eight run-scoped readers, four project readers and three repository readers. There is no fetch, no shell, no write and no arbitrary path. Repository reads are confined to the checkouts of watched repositories, reject absolute paths, `..` traversal, symlink escape and excluded directories, cap a read at 256 KB and 400 lines, cap a search at 40 matches over 1,500 files, and never return `.env` files, private keys or credential files. Every tool result is labelled as data; a tool budget of 14 calls per question bounds runaway loops.

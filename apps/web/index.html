@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101010">
     <title>Redpoll — Integration monitor</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/console.css">
     <script src="/runtime.js" defer></script>
   </head>
@@ -39,6 +40,17 @@
           <button
             type="button"
             role="tab"
+            id="tab-ask"
+            data-tab="ask"
+            aria-controls="panel-ask"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Ask
+          </button>
+          <button
+            type="button"
+            role="tab"
             id="tab-insights"
             data-tab="insights"
             aria-controls="panel-insights"
@@ -59,6 +71,9 @@
             Settings
           </button>
         </div>
+        <button class="watch-chip" id="watch-chip" type="button">
+          Watching <strong id="watch-name">—</strong>
+        </button>
         <span class="environment" id="environment" data-state="connecting"
           ><i aria-hidden="true"></i>
           <span id="connection">Connecting</span></span
@@ -73,23 +88,16 @@
             <span aria-hidden="true">▚</span> Agentware / Developer Workflow
           </p>
           <h1>Integration monitor</h1>
-          <p class="hero-lede">
-            Replay the same consumer checks against the previous and current
-            provider release. Redpoll files one issue only when the replay
-            proves the regression.
+          <p class="hero-meta">
+            <span>
+              <span class="hero-key">scenario</span>
+              <b id="run-scenario">—</b>
+            </span>
+            <span>
+              <span class="hero-key">duration</span>
+              <b id="run-duration">—</b>
+            </span>
           </p>
-          <ul class="hero-facts" aria-label="Run summary">
-            <li><b id="fact-scenarios">–</b><span>scenarios</span></li>
-            <li><b>2</b><span>consumer checks</span></li>
-            <li><b id="fact-plan">connecting</b><span>planner</span></li>
-          </ul>
-          <pre
-            class="ascii-flow"
-            aria-hidden="true"
-          ><span>┌───────────┐</span>   <span>┌───────────┐</span>   <span>┌───────────────┐</span>   <span>┌───────────┐</span>
-<span>│ 2 specs   │</span>──&gt;<span>│ 2 checks  │</span>──&gt;<span>│ old / current │</span>──&gt;<span>│ receipt   │</span>
-<span>└───────────┘</span>   <span>└───────────┘</span>   <span>└───────────────┘</span>   <span>└───────────┘</span>
-  compare         plan            replay ×2            verdict</pre>
         </div>
         <div class="hero-controls">
           <fieldset class="runner" aria-label="Replay controls">
@@ -119,44 +127,45 @@
         aria-labelledby="tab-overview"
       >
         <section id="stats" aria-label="Replay metrics"></section>
-        <section id="pipeline" aria-label="Replay stages"></section>
-        <div class="overview-grid">
-          <div id="observatory"></div>
-          <aside class="overview-side">
-            <section
-              class="panel planner"
-              id="planner"
-              aria-labelledby="planner-title"
-            >
-              <header class="panel-heading">
-                <div>
-                  <h2 id="planner-title">AI planner</h2>
-                  <p>
-                    Mastra ranks the checks. Replay results decide the verdict.
-                  </p>
-                </div>
-                <span id="engine" class="verdict">Connecting</span>
-              </header>
-              <div class="planner-body">
-                <p id="planner-mode" class="muted"></p>
-                <p id="planner-result" class="planner-result"></p>
-                <p id="planner-detail" class="muted"></p>
-                <ol
-                  id="probe-order"
-                  class="probe-order"
-                  aria-label="Selected check order"
-                  hidden
-                ></ol>
-                <p id="schedule" class="muted planner-schedule" hidden></p>
-                <p class="planner-link">
-                  <a href="#settings" data-tab-link="settings"
-                    >Provider route and settings →</a
-                  >
+        <div id="observatory"></div>
+        <div class="overview-panels">
+          <div id="watched"></div>
+          <div id="latest"></div>
+          <section
+            class="panel planner"
+            id="planner"
+            aria-labelledby="planner-title"
+          >
+            <header class="panel-heading">
+              <div>
+                <h2 id="planner-title">AI planner</h2>
+                <p>
+                  Mastra ranks the checks. Replay results decide the verdict.
                 </p>
               </div>
-            </section>
-          </aside>
+              <span id="engine" class="verdict">Connecting</span>
+            </header>
+            <div class="planner-body">
+              <p id="planner-mode" class="muted"></p>
+              <p id="planner-result" class="planner-result"></p>
+              <p id="planner-detail" class="muted"></p>
+              <ol
+                id="probe-order"
+                class="probe-order"
+                aria-label="Selected check order"
+                hidden
+              ></ol>
+              <p id="schedule" class="muted planner-schedule" hidden></p>
+              <p class="planner-link">
+                <a href="#settings" data-tab-link="settings"
+                  >Provider route and settings →</a
+                >
+              </p>
+            </div>
+          </section>
         </div>
+        <section id="pipeline" aria-label="Replay stages" hidden></section>
+
         <section
           class="panel roadmap"
           id="roadmap"
@@ -170,22 +179,23 @@
                 <code>docs/roadmap.md</code>.
               </p>
             </div>
-            <span class="chart-window">Updated 2026-11-29</span>
+            <span class="chart-window">Updated 2026-11-30</span>
           </header>
           <div class="roadmap-grid">
             <article>
               <p class="roadmap-state" data-state="now">Now</p>
               <ul>
                 <li>Verified replay with a deduplicated issue receipt</li>
-                <li>Mastra planner with ordered provider failover</li>
-                <li>Unattended Mastra cron trigger</li>
-                <li>Tool-using planner with read-only inspectors</li>
+                <li>Watched repositories with declared profiles</li>
+                <li>Pull request review with a check run</li>
+                <li>Streaming analyst with project and repo tools</li>
+                <li>MCP server for coding agents</li>
               </ul>
             </article>
             <article>
               <p class="roadmap-state" data-state="next">Next</p>
               <ul>
-                <li>Scheduled per-profile watches with poll health</li>
+                <li>GitHub App installation and webhook intake</li>
                 <li>Side-by-side run comparison across revisions</li>
                 <li>Provider evaluation: accuracy, latency, fallback</li>
               </ul>
@@ -193,9 +203,9 @@
             <article>
               <p class="roadmap-state" data-state="later">Later</p>
               <ul>
-                <li>GitHub App installations for multi-repo delivery</li>
                 <li>Multi-operation coverage with source-linked checks</li>
                 <li>Durable execution with watcher backoff</li>
+                <li>Migration drafts for human approval</li>
               </ul>
             </article>
           </div>
@@ -313,8 +323,30 @@
               <summary>Run trace</summary>
               <ol id="events"></ol>
             </details>
-            <section id="chat" hidden></section>
           </div>
+        </div>
+      </section>
+
+      <section
+        class="tab-panel"
+        id="panel-ask"
+        role="tabpanel"
+        aria-labelledby="tab-ask"
+        hidden
+      >
+        <div class="ask-grid">
+          <section class="panel" aria-labelledby="ask-run-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="ask-run-title">Run in context</h2>
+                <p>
+                  The analyst answers from this run and the watched project.
+                </p>
+              </div>
+            </header>
+            <dl class="settings-list" id="ask-run"></dl>
+          </section>
+          <section id="chat" class="ask-chat"></section>
         </div>
       </section>
 
@@ -336,11 +368,63 @@
         hidden
       >
         <div class="settings-grid">
+          <section class="panel watch-panel" aria-labelledby="watch-title">
+            <header class="panel-heading">
+              <div>
+                <h2 id="watch-title">Watched repository</h2>
+                <p>
+                  Pull requests from this repository are reviewed; its checkout
+                  backs the code graph that maps changed files onto consumers.
+                </p>
+              </div>
+              <span id="watch-state" class="verdict">Not set</span>
+            </header>
+            <div class="watch-form">
+              <label for="watch-repo">Repository</label>
+              <input
+                id="watch-repo"
+                type="text"
+                placeholder="owner/repository"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <label for="watch-checkout">Checkout</label>
+              <input
+                id="watch-checkout"
+                type="text"
+                placeholder="C:\src\repository"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <label for="watch-consumers">Consumer files</label>
+              <input
+                id="watch-consumers"
+                type="text"
+                placeholder="fixtures/shipment-probes.ts"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <div class="watch-actions">
+                <button type="button" id="watch-add">Add repository</button>
+                <button type="button" id="watch-index">Reindex all</button>
+              </div>
+              <p class="muted" id="watch-status" role="status"></p>
+            </div>
+            <ul
+              class="watch-repos"
+              id="watch-repos"
+              aria-label="Watched repositories"
+            ></ul>
+          </section>
+
           <section class="panel" aria-labelledby="runtime-title">
             <header class="panel-heading">
               <div>
                 <h2 id="runtime-title">Runtime</h2>
-                <p>Read from the process environment at startup.</p>
+                <p>
+                  Models and storage from the environment; the watch is runtime
+                  state.
+                </p>
               </div>
               <span id="settings-mode" class="verdict">Connecting</span>
             </header>

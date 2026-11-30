@@ -22,6 +22,9 @@ const help = `Redpoll · Replay provider changes against the same consumer expec
   pnpm redpoll plan <profile> [--json]      Validate an integration profile offline
   pnpm redpoll check <profile> [--json]     Check two provider versions
   pnpm redpoll watch <profile> [--every 30] Recheck after a field-set change
+  pnpm redpoll repo [owner/name]            Show or set the watched repository
+  pnpm redpoll review <pull-url> [--dry]    Map a pull request; comment when broken
+  pnpm redpoll mcp                          Serve the runtime to a coding agent over MCP
 
 Runtime commands use 127.0.0.1:4173. Start the server with pnpm demo.
 REDPOLL_PORT changes the port for the server and CLI.
@@ -52,7 +55,15 @@ async function runtime<T>(
   try {
     response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
-      signal: AbortSignal.timeout(path.endsWith("/publish") ? 35000 : 6000),
+      signal: AbortSignal.timeout(
+        path.endsWith("/publish")
+          ? 35000
+          : path === "/api/review"
+            ? 100000
+            : path === "/api/watch/index"
+              ? 300000
+              : 6000,
+      ),
       redirect: "error",
       ...(method === "POST"
         ? {
@@ -131,6 +142,9 @@ async function main() {
       help: { type: "boolean", short: "h" },
       every: { type: "string" },
       apply: { type: "boolean" },
+      dry: { type: "boolean" },
+      checkout: { type: "string" },
+      consumers: { type: "string" },
     },
   });
   const [command, argument, extra] = positionals;
@@ -141,7 +155,10 @@ async function main() {
   if (
     extra ||
     (values.every !== undefined && command !== "watch") ||
-    (values.apply && command !== "publish")
+    (values.apply && command !== "publish") ||
+    (values.dry && command !== "review") ||
+    (values.checkout !== undefined && command !== "repo") ||
+    (values.consumers !== undefined && command !== "repo")
   )
     throw new Error("Unexpected argument. See --help.");
   if (command === "fixture") {
@@ -244,6 +261,79 @@ async function main() {
       else showRun(run, true);
     }
     return 0;
+  }
+  if (command === "mcp") {
+    if (argument) throw new Error("mcp takes no positional arguments.");
+    const { serve } = await import("../mcp/server.ts");
+    await serve(process.stdin, process.stdout);
+    return 0;
+  }
+  if (command === "repo") {
+    type Watch = {
+      repo: string | null;
+      consumers: string[];
+      checkout: string | null;
+      checkoutPresent: boolean;
+      nodes: number;
+      edges: number;
+      graphPath: string;
+      graphPresent: boolean;
+      graphify: boolean;
+    };
+    const state = argument
+      ? await runtime<Watch>("/api/watch", "POST", {
+          repo: argument,
+          checkout: values.checkout,
+          consumers: values.consumers
+            ?.split(",")
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+        })
+      : await runtime<Watch>("/api/watch");
+    if (values.json) printJson(state);
+    else if (!state.repo) console.log("No repository under watch.");
+    else {
+      console.log(`Watching ${state.repo} · ${state.checkout}`);
+      console.log(
+        `  consumers: ${state.consumers.join(", ") || "none"} · graph: ${state.graphPresent ? `${state.nodes} nodes, ${state.edges} edges` : "not indexed"}${state.graphify ? "" : " · graphify not installed"}`,
+      );
+    }
+    return 0;
+  }
+  if (command === "review") {
+    if (!argument) throw new Error("Provide a github.com pull request URL.");
+    const result = await runtime<
+      | {
+          state: "commented" | "updated";
+          url: string;
+          commentUrl: string;
+          verdict: string;
+        }
+      | { state: "skipped"; reason: string }
+      | {
+          pull: { title: string; files: number; headSha: string };
+          touched: Array<{ file: string; hops: number; via: string }>;
+          affected: Array<{ file: string; hops: number }>;
+        }
+    >("/api/review", "POST", { url: argument, dry: values.dry });
+    if (values.json) printJson(result);
+    else if ("verdict" in result)
+      console.log(
+        `${result.verdict} · ${result.url}\n${result.state} comment · ${result.commentUrl}`,
+      );
+    else if ("reason" in result) console.log(`Skipped · ${result.reason}`);
+    else {
+      console.log(`${result.pull.title} · ${result.pull.files} files`);
+      for (const entry of result.touched)
+        console.log(
+          `  consumer ${entry.file} · ${entry.hops} hops · ${entry.via}`,
+        );
+      for (const entry of result.affected)
+        console.log(`  affected ${entry.file} · ${entry.hops} hops`);
+      if (!result.touched.length)
+        console.log("  no registered consumer touched");
+    }
+    return "verdict" in result && result.verdict === "Break verified" ? 1 : 0;
   }
   if (command !== "plan" && command !== "check" && command !== "watch")
     throw new Error(`Unknown command: ${command}. See --help.`);

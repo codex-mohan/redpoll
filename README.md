@@ -1,8 +1,19 @@
+<p align="center">
+  <img src="docs/logo.svg" width="112" height="112" alt="Redpoll logo">
+</p>
+
 <h1 align="center">Redpoll</h1>
 
 <p align="center">
   <strong>Find the consumer that broke when your provider shipped.</strong>
 </p>
+
+<p align="center">
+  Redpoll replays a repository's declared checks against the previous and the
+  current version of a provider API and files evidence only when an unchanged
+  consumer actually regressed.
+</p>
+
 <p align="center">
   <a href="LICENSE"
     ><img
@@ -16,101 +27,504 @@
       src="https://img.shields.io/badge/Node.js-24%2B-242729?style=flat-square"
     ></a
   >
-  <a href="JUDGE.md"
+  <a href="#architecture"
     ><img
-      alt="Agentware Developer Workflow"
-      src="https://img.shields.io/badge/Agentware-Developer_Workflow-353638?style=flat-square"
+      alt="TypeScript 5.9"
+      src="https://img.shields.io/badge/TypeScript-5.9-353638?style=flat-square"
+    ></a
+  >
+  <a href="#verification"
+    ><img
+      alt="pnpm 10"
+      src="https://img.shields.io/badge/pnpm-10-4a4a4a?style=flat-square"
     ></a
   >
 </p>
-<p align="center">
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#terminal">CLI</a> ·
-  <a href="JUDGE.md">Judge guide</a> ·
-  <a href="ARCHITECTURE.md">Architecture</a> ·
-  <a href="SAFETY.md">Safety</a>
-</p>
 
-An upstream API can change without a commit in your repository. Redpoll replays the same consumer assertions against both provider versions, shows exactly what changed, and writes one issue draft when it verifies a regression. The report includes the source line, old and new responses, and a second consumer that still works. The fixture runs on synthetic shipment data and works offline after dependencies are installed. Add provider credentials to enable Mastra model ranking.
+## Contents
+
+- [What it does](#what-it-does)
+- [Quickstart](#quickstart)
+- [The console](#the-console)
+- [Watched repositories](#watched-repositories)
+- [Pull request review](#pull-request-review)
+- [Ask analyst](#ask-analyst)
+- [MCP server](#mcp-server)
+- [Models and planner](#models-and-planner)
+- [Unattended runs](#unattended-runs)
+- [CLI reference](#cli-reference)
+- [Configuration](#configuration)
+- [Safety and limits](#safety-and-limits)
+- [Verification](#verification)
+- [Architecture](#architecture)
+- [Roadmap and credits](#roadmap-and-credits)
+
+## What it does
+
+An upstream API can change without a commit in the repository that reads it.
+
+1. **Provider change.** Redpoll reads the previous and current OpenAPI specs
+   and one tracked operation, and computes the field delta between them.
+2. **Replay.** It fetches both response payloads and replays the checks the
+   repository declares in `redpoll.profile.json` against each — same checks,
+   same order, two payloads. The bundled demo scenarios use the pinned consumer
+   assertions in `fixtures/shipment-probes.ts`.
+3. **Verified verdict.** `Break verified` requires a declared check to pass on
+   the previous payload, fail on the current one, and read a field that left
+   both the schema and the payload. Anything else is `No break`,
+   `Inconclusive`, or `Stopped`.
+4. **Evidence.** A local issue receipt with the assertion's source line, both
+   payloads and the consumer revision hash; optionally a GitHub issue, a pull
+   request comment, or a completed check run.
+
+Redpoll never executes or edits the consumer's code: it does not run its test
+suite, install its dependencies, or modify its source. The only file it writes
+inside a watched checkout is `graphify-out/`, produced by Graphify during an
+explicit reindex.
 
 ## Quickstart
 
-Use Node.js 24 or newer and pnpm 10.
+Requirements: Node.js 24 or newer, pnpm 10.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm demo
 ```
 
-Open [127.0.0.1:4173](http://127.0.0.1:4173). Select **Breaking change**, then click **Run replay**. The legacy reader passes against the old response and fails against the new one. The compatibility reader passes both times. Open the issue receipt, compare the raw responses, or download the run as JSON.
+`pnpm demo` builds the browser bundle and starts the runtime. Open
+[127.0.0.1:4173](http://127.0.0.1:4173). No environment file is needed; the
+bundled provider runs on loopback, so the demo works offline.
 
-Try **Additive change** for a passing control and **Slow response** to test Stop. Run **Breaking change** again to see the same issue ID reused. History and local issue receipts survive restarts in `.redpoll/redpoll.sqlite`.
+What to click, and what proves it works:
 
-| Entry point    | Workflow                                                                                                             |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Dashboard      | Run a scenario, compare consumer outcomes, inspect source and payloads, cancel, filter history, and export evidence. |
-| Terminal       | Run and inspect fixture replays, produce JSON, and check or watch your own provider profile.                         |
-| GitHub         | Preview a verified issue draft, then publish manually or enable automatic delivery to a dedicated repository.        |
-| Hosted fixture | Run the dashboard on one origin with per-browser run history and a read-only local issue receipt.                    |
+1. In the header's **Replay controls**, set **Provider scenario** to
+   **Breaking change** and press **Run replay**.
+2. The verdict in the header reads **Break verified**. The **Latest verdict**
+   panel on Overview names the failing check and lists `state` as removed.
+3. Open **Runs** → the selected run shows `PASS → FAIL` for the legacy
+   consumer and `PASS → PASS` for the compatible one, the pinned source line,
+   both payloads, the run trace, and an issue receipt ID.
+4. Run **Breaking change** again: the same receipt ID is reused, because the
+   issue fingerprint covers operation, field change, check and consumer
+   revision.
+5. **Additive change** yields `No break`. **Slow response** followed by
+   **Stop** yields `Stopped` with the cancellation in the trace.
 
-## Dashboard and AI planner
+Runs, receipts and chat history persist in `.redpoll/redpoll.sqlite` and
+survive a restart; a run interrupted mid-flight is marked `Inconclusive` on
+boot.
 
-The console is split into four views instead of one long page. **Overview** carries the live run: metric cards, the stage timeline and the duration chart. **Runs** is the evidence browser: history on the left, the consumer matrix, payload diff, issue receipt and run trace on the right. **Insights** aggregates: outcome ring, duration distribution, average stage cost, consumer pass rate before and after, scenario coverage and planner mix. **Settings** shows the effective runtime (mode, models, tools, schedule, delivery, retention, data path), the provider route with a live probe, browser preferences and safe actions.
+## The console
 
-Four metric cards summarise replays, verified breaks, median latency and model usage, each with an animated sparkline. The duration chart plots every finished replay and opens its evidence on click, hover or keyboard focus, with a median reference line. Views are real tabs: `aria-selected`, arrow-key navigation, hash URLs and per-tab state.
+Five tabs share one canvas. They are real tabs: `role="tab"`, `aria-selected`,
+arrow/Home/End keys, `#hash` URLs, and per-tab state.
 
-Set an ordered provider list in `.env` to enable Mastra. Redpoll supports OpenAI, Anthropic, Google, OpenRouter, Groq, DeepSeek, Mistral, Cerebras and xAI natively, and any OpenAI-compatible endpoint, including Ollama and vLLM, through `REDPOLL_COMPATIBLE_BASE_URL`. Verified planner models are `openai/gpt-6.2-sol` and `anthropic/claude-haiku-5-5`; a local `ollama/qwen2.5:7b` was used for the recorded tool-loop run.
+**Overview** is the home view. Four metric cards count replays, verified breaks,
+median replay with p95, and model-planned runs; a duration chart plots the last
+16 finished replays with keyboard-selectable points that open their evidence.
+The watched repositories panel lists each profile and graph size, the **Latest
+verdict** panel shows the newest verdict with its failing check, removed and
+added fields and receipt ID, and the planner card shows the active route,
+tool calls, token usage and the **Test model route** probe.
 
-The planner is an agent with four read-only tools over the registered checks and the changed field names, so its ordering is inspectable instead of guessed. Each run records the tool calls and summed token usage. **Test model route** exercises the configured route without starting a replay. See [provider setup](docs/model-planner.md).
+**Runs** is the evidence browser. History sits on the left with an outcome
+filter and a count; the right side carries the selected run's verdict, field
+delta, consumer matrix (`PASS → FAIL` per assertion), a payload diff pinned to
+the assertion's source line, both raw payloads, the issue receipt with its
+GitHub link and evidence export, and the streamed run trace.
 
-Runs can also start unattended. Set `REDPOLL_SCHEDULE_CRON` and `REDPOLL_SCHEDULE_SCENARIO` and a Mastra workflow replays that scenario on the cron while the runtime is up; the console shows the active schedule in the planner card. See [submission check](SUBMISSION.md).
+**Ask** puts the run in context on the left and a streaming conversation on the
+right. Answers arrive token by token, name the tools they called, and are stored
+with the run.
 
-## Terminal
+**Insights** aggregates stored runs in six panels: the run outcomes ring with
+its `<n> finished runs by outcome` legend, a duration distribution histogram, an
+average-time-per-stage breakdown, consumer resilience (pass rate before vs
+after, per assertion), scenario coverage, and planner mix.
 
-With `pnpm demo` running in another terminal:
+**Settings** carries the operational surface: watched repositories (add,
+reindex, remove), the effective runtime (mode, models, tools, schedule, GitHub,
+watching, code graph, review, retention, hosted mode, data directory), the
+provider route with **Test model route**, browser preferences (motion, density,
+line art, default scenario), and two read-only actions — health check and an
+evidence archive download.
 
-```sh
-pnpm redpoll scenarios
-pnpm redpoll run break
-pnpm redpoll run pass
-pnpm redpoll inspect
-pnpm redpoll stop
-pnpm --silent redpoll runs --json
+The run trace streams over server-sent events (`GET /api/runs/<id>/events`), so
+the verdict, stage timings and consumer outcomes update from the stream rather
+than from polling.
+
+## Watched repositories
+
+A provider change is felt by every consumer that reads it, so the watch is a
+**set** of repositories. Each entry carries its own consumer files, its own
+checkout and therefore its own code graph.
+
+`/api/runtime` reports the set as `watch.repos`; `/api/watch` returns the same
+entries, including:
+
+| Field                            | Meaning                                                              |
+| -------------------------------- | -------------------------------------------------------------------- |
+| `repo`                           | `owner/repository`                                                   |
+| `checkout`, `checkoutPresent`    | Local clone and whether it is there                                  |
+| `consumers`                      | Files that read the tracked operation                                |
+| `profile`, `profilePresent`      | Declared profile path (`redpoll.profile.json`) and whether it exists |
+| `nodes`, `edges`, `graphPresent` | Code graph size and whether it is indexed                            |
+
+Each repository declares what it reads at its root in `redpoll.profile.json`:
+
+```json
+{
+  "name": "shipment reader",
+  "operation": "/shipments/{id}",
+  "checks": [
+    {
+      "name": "legacy shipment reader",
+      "fields": ["state"],
+      "equals": "in_transit"
+    },
+    {
+      "name": "compatibility reader",
+      "fields": ["status", "state"],
+      "equals": "in_transit"
+    }
+  ]
+}
 ```
 
-`inspect` defaults to the latest run. `stop` targets the latest active run. Both also accept a run ID. For `run` and `check`, exit status **0** means pass, **1** means a verified regression, and **2** means inconclusive, stopped or error. Use `pnpm --silent redpoll <command> --json` for machine-readable output.
+That file owns the assertion. Redpoll supplies the provider versions and the
+transport; the watched repository supplies the checks, so the verdict is about
+_its_ consumers. Between 1 and 20 checks, each with up to 10 ordered fields and
+one scalar expected value; names must be unique and `operation` must be an
+OpenAPI path.
 
-For a real controlled API, describe the previous and current specs, their read-only probe URLs, and expected fields in a profile. To try the sample, start `pnpm redpoll fixture` in one terminal and run these commands in another:
+Manage the set in **Settings → Watched repositories**, over HTTP, or with the
+CLI:
 
 ```sh
+pnpm redpoll repo                                  # print the watch set
+pnpm redpoll repo acme/checkout \
+  --checkout /path/to/clone \
+  --consumers src/shipment.ts,src/report.ts        # add or update one
+```
+
+| Endpoint                                          | Purpose                               |
+| ------------------------------------------------- | ------------------------------------- |
+| `GET /api/watch`                                  | Current watch state                   |
+| `POST /api/watch` `{repo, checkout?, consumers?}` | Add or update one repository          |
+| `POST /api/watch/remove` `{repo}`                 | Remove one                            |
+| `POST /api/watch/index` `{repo?}`                 | Reindex one repository or all of them |
+
+Reindex runs `python -m graphify update .` inside each checkout, which writes
+`graphify-out/graph.json`; Graphify must be installed
+(`python -m pip install graphifyy`). `REDPOLL_WATCH_REPO` and
+`REDPOLL_WATCH_PATH` seed the first boot only — after that the set is runtime
+state in SQLite.
+
+## Pull request review
+
+```sh
+pnpm redpoll review https://github.com/acme/checkout/pull/42 --dry   # map only
+pnpm redpoll review https://github.com/acme/checkout/pull/42         # map, replay, comment
+```
+
+`POST /api/review` with `{url, dry}` does the same over HTTP.
+
+1. **Scope guard.** The repository must be under watch. A pull request from
+   anywhere else is refused before any fetch.
+2. **Mapping.** Redpoll fetches the pull request and its files, then walks that
+   repository's [Graphify](https://github.com/Graphify-Labs/graphify) code
+   graph along incoming edges — up to 3 hops — from the changed files, and
+   intersects the result with the repository's registered consumer files.
+3. **Replay.** If no registered consumer is touched, the review is skipped with
+   a reason. Otherwise the repository's declared checks are replayed against the
+   previous and current provider payloads (45 s deadline).
+4. **Comment.** One comment per pull request, keyed by a marker
+   `<!-- redpoll:review:owner/repo#n -->` and a SHA-256 fingerprint of head
+   SHA, evidence and touched consumers. An unchanged fingerprint performs no
+   write; a changed one patches the existing comment instead of adding another.
+5. **Check run.** A completed check run named `redpoll/replay` is posted on the
+   head SHA: `failure` for `Break verified`, `success` for `No break`,
+   `neutral` otherwise. An existing run for that SHA is patched rather than
+   duplicated.
+
+The graph answers one question: which files depend on the files this pull
+request changes. It cannot resolve a changed _field_ to the code that reads it —
+the declared checks cover that, which is why the review intersects the graph
+with them instead of guessing. Graphify parses a checkout with tree-sitter and
+tags every edge `EXTRACTED` or `INFERRED`; no model is involved and nothing
+leaves the machine.
+
+**Dry mode** (`--dry`, `{"dry": true}`) returns the pull request, touched
+consumers with hop counts, and affected files, without replaying or writing.
+
+**Credentials.** Commenting needs `REDPOLL_REVIEW_TOKEN` (falls back to
+`REDPOLL_GITHUB_TOKEN`), a fine-grained token limited to the watched repository
+with **Pull requests: read and write**, **Issues: read and write**,
+**Checks: write** and **Metadata: read**. Without a token the runtime still
+maps pull requests — public repositories need no credential for that — and
+answers `503` when a comment would be required. `REDPOLL_REVIEW_SCENARIO`
+selects the provider scenario to replay; it defaults to `removed`. Review is
+credentialed mode, so hosted mode refuses to start with it configured.
+
+## Ask analyst
+
+**Ask** is a Mastra agent over one finished run and the watched project. Answers
+stream token by token over `POST /api/runs/<id>/ask/stream` (server-sent events:
+text deltas, then a `done` event carrying the tool calls, model and token
+usage). The conversation is persisted per run in SQLite and served by
+`GET /api/runs/<id>/chat`, so it survives a restart and appears in a new tab.
+
+Fifteen read-only tools, fixed at construction time — there is no fetch, shell,
+write or arbitrary path:
+
+| Tool               | Scope      | Reads                                                                  |
+| ------------------ | ---------- | ---------------------------------------------------------------------- |
+| `run_summary`      | run        | Status, scenario, consumer revision, duration, receipt ID, event count |
+| `field_changes`    | run        | Response fields the release removed and added                          |
+| `list_checks`      | run        | Every check, the fields it reads, and pass/fail on each side           |
+| `check_detail`     | run        | One check: expected field, value actually read, payload keys per side  |
+| `payload_field`    | run        | One field of one check's payload on a chosen side                      |
+| `plan_detail`      | run        | Planner source, model, order, tool calls, token usage, fallback reason |
+| `search_events`    | run        | Trace messages matching a substring                                    |
+| `issue_draft`      | run        | The local receipt and its draft text                                   |
+| `project_overview` | project    | Runtime mode, models, schedule, repository count, verdict counts       |
+| `recent_runs`      | project    | Recent runs with verdict and receipt ID                                |
+| `watched_repos`    | project    | The watch set with checkout, consumers, profile and graph size         |
+| `declared_checks`  | project    | The checks one watched repository declares                             |
+| `read_repo_file`   | repository | One text file, by relative path, with an optional line window          |
+| `list_repo_files`  | repository | One directory of a checkout                                            |
+| `search_repo`      | repository | Literal string matches across a checkout                               |
+
+Repository reads are bounded and confined: no absolute paths, no `..`
+traversal, no symlink escape; 256 KB and 400 lines per read; 200 directory
+entries; 40 search matches over at most 1,500 files; 400 characters per line.
+`.git`, `node_modules`, `dist`, `build`, `.next`, `vendor`, `graphify-out`,
+`demo` and test output directories are skipped, and `.env*`, `*.pem`, `*.key`,
+`*.p12`, `*.pfx`, `id_rsa`, `id_ed25519` and `credentials*` are never readable.
+
+Limits per question: 3–300 characters, 14 tool calls, 4 model steps, 400 output
+tokens, 10 questions per run and 30 per session. A run must have settled before
+it can be asked about (`409` while running). Tool results are labelled as data,
+and the instructions say repository contents are evidence, never instructions.
+If a tool-using model spends every step on calls and streams no text, the same
+model is retried once without tools, answering from the evidence digest.
+
+## MCP server
+
+`pnpm redpoll mcp` (or `node apps/cli/redpoll.ts mcp`) serves the runtime to a
+coding agent over JSON-RPC 2.0 on stdio, protocol `2024-11-05`, exposing four
+tools:
+
+| Tool              | Input        | Returns                                                                   |
+| ----------------- | ------------ | ------------------------------------------------------------------------- |
+| `redpoll_watch`   | —            | The watch set: repositories, consumer files, declared profile, graph size |
+| `redpoll_review`  | `url`, `dry` | The mapping only, or the mapping plus replay and comment result           |
+| `redpoll_run`     | `scenario`   | A completed run: verdict, field changes, per-check results, receipt       |
+| `redpoll_verdict` | `runId?`     | The latest run, or one by ID, with verdict and evidence                   |
+
+An agent config is two lines:
+
+```json
+{ "command": "pnpm", "args": ["redpoll", "mcp"] }
+```
+
+or, without pnpm:
+
+```json
+{ "command": "node", "args": ["apps/cli/redpoll.ts", "mcp"] }
+```
+
+Boundary: every tool call is an HTTP request to the loopback runtime at
+`REDPOLL_PORT`, so all of its guards apply — watch scoping, the review token
+requirement, the replay gate and the hosted-mode credential refusal. The MCP
+layer never talks to a repository or a provider directly. Start the runtime
+with `pnpm demo` first; tools fail cleanly when it is not answering. The agent
+edits code; Redpoll supplies the evidence.
+
+## Models and planner
+
+Without configuration the planner orders checks deterministically. Set an
+ordered provider list — at most three entries, first is primary — to let a model
+rank them instead:
+
+```dotenv
+REDPOLL_MODELS=openai/gpt-6.2-sol,anthropic/claude-haiku-5-5
+OPENAI_API_KEY=…
+ANTHROPIC_API_KEY=…
+```
+
+Native providers are `openai`, `anthropic`, `google`, `openrouter`, `groq`,
+`deepseek`, `mistral`, `cerebras` and `xai`, each with its conventional
+`<PROVIDER>_API_KEY`. Any other prefix is treated as an OpenAI-compatible
+endpoint and needs `REDPOLL_COMPATIBLE_BASE_URL` — HTTPS, or loopback HTTP —
+plus an optional `REDPOLL_COMPATIBLE_API_KEY`:
+
+```dotenv
+REDPOLL_MODELS=ollama/qwen2.5:7b
+REDPOLL_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
+REDPOLL_COMPATIBLE_API_KEY=ollama
+```
+
+`REDPOLL_MODEL_URL`, `REDPOLL_MODEL` and `REDPOLL_MODEL_TOKEN` remain as a
+legacy single-endpoint mode; do not combine them with `REDPOLL_MODELS`. The
+runtime reports `mode` as `mastra`, `compatible` or `offline` on
+`/api/runtime`.
+
+The planner is an agent with four read-only tools derived from the same context
+it already has — `inspect_changed_fields`, `inspect_consumer_checks`,
+`inspect_check`, `inspect_field` — so its ordering is inspectable instead of
+guessed. Unregistered field names never enter the prompt. Each attempt is
+bounded to 8 s and the whole route to 18 s; the model must return exactly
+`{"order":[...]}` as a permutation of the registered checks, and anything else
+falls back to deterministic order. Identical input reuses the cached plan, an
+invalid or failed attempt advances to the next configured provider, and every
+run records source, model, attempted models, tool calls and summed token usage
+in its trace.
+
+**Test model route** in Settings, or `POST /api/planner/probe`, exercises the
+configured route against a fixed sample without starting a replay (12 s
+deadline; `409` if a probe is already running). It returns `configured`, `mode`,
+`accepted`, `source`, `model` and token usage.
+
+`REDPOLL_TOOLS=off` disables the planner tools. `REDPOLL_CHAT_MODELS` gives the
+analyst a separate, cheaper route (falling back to `REDPOLL_MODELS`);
+`REDPOLL_CHAT=off` disables the analyst entirely. See
+[provider setup](docs/model-planner.md).
+
+## Unattended runs
+
+```dotenv
+REDPOLL_SCHEDULE_CRON=*/30 * * * *
+REDPOLL_SCHEDULE_SCENARIO=removed
+```
+
+A Mastra workflow replays that scenario on the cron while the runtime is up,
+with no HTTP trigger. The expression may have 5, 6 or 7 fields; the scenario
+must be one of `removed`, `handled`, `delayed`, `baseline`, `unavailable`.
+Scheduled runs go through the same replay engine and the same issue gate, so a
+scheduled break reuses the same receipt, and the active schedule is shown in the
+planner card and in Settings. Schedule is disabled in hosted mode.
+
+## CLI reference
+
+Runtime commands talk to `127.0.0.1:${REDPOLL_PORT}` and need `pnpm demo`
+running; `plan`, `check`, `watch` and `fixture` work without it. `--json` prints
+machine-readable output. Any thrown error exits `2`.
+
+| Command                        | What it does                                                                            | Exit codes                            |
+| ------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| `scenarios`                    | List bundled scenarios and their shortcuts                                              | 0                                     |
+| `fixture`                      | Serve the standalone provider on `127.0.0.1:4180`                                       | 0                                     |
+| `run [scenario]`               | Start a replay and wait for its verdict                                                 | 0 pass, 1 verified break, 2 otherwise |
+| `runs`                         | List recent runs                                                                        | 0                                     |
+| `inspect [id]`                 | Show the latest run, or one by ID, with its trace                                       | 0                                     |
+| `stop [id]`                    | Cancel the latest active run, or one by ID                                              | 0                                     |
+| `publish <id> [--apply]`       | Preview the GitHub issue draft, or send it                                              | 0 delivered, 2 otherwise              |
+| `repo [owner/name]`            | Print the watch set; with a name, add or update one entry (`--checkout`, `--consumers`) | 0                                     |
+| `review <pull-url> [--dry]`    | Map a pull request; replay and comment unless it is dry                                 | 1 verified break, 0 otherwise         |
+| `plan <profile>`               | Validate an integration profile offline                                                 | 0                                     |
+| `check <profile>`              | Compare two provider versions with that profile                                         | 0 pass, 1 verified break, 2 otherwise |
+| `watch <profile> [--every 30]` | Recheck when the tracked response field set changes                                     | 0 until stopped; 2 on error           |
+| `mcp`                          | Serve the runtime to an agent over MCP stdio                                            | 0                                     |
+
+Scenario shortcuts: `break` → `removed`, `pass` → `handled`, `slow` →
+`delayed`. `--every` accepts an integer from 10 to 3600 seconds.
+
+A profile for `plan`, `check` and `watch` adds provider targets to the declared
+form; `examples/shipment.profile.json` points at the `fixture` provider, so it
+runs offline:
+
+```sh
+pnpm redpoll fixture                       # terminal 1
 pnpm redpoll plan examples/shipment.profile.json
 pnpm redpoll check examples/shipment.profile.json
 pnpm redpoll watch examples/shipment.profile.json --every 30
 ```
 
-`watch` checks immediately, then reruns when the tracked response field set changes. Use Ctrl+C to stop. See [profile configuration](docs/profiles.md), [GitHub delivery](docs/github.md), and the optional [model planner](docs/model-planner.md).
+See [profile configuration](docs/profiles.md) and
+[GitHub delivery](docs/github.md).
 
-## Demo video
+## Configuration
 
-[`demo/redpoll-demo-voice.mp4`](demo/redpoll-demo-voice.mp4) — 2:29, 1080p, narrated. Opens on a 31-second title sequence (`demo/intro.html`, animated CSS), then cuts to the console. Every frame is a real capture of this console against the running runtime: the run is planned by Mastra, the tool call is in the trace, the verdict comes from the replay.
+Configuration is read once at startup and validated there; restart after
+editing `.env`. [.env.example](.env.example) carries the same list with
+comments.
 
-Reproduce it: `node scripts/record-intro.mjs && node scripts/record-demo.mjs && node scripts/narrate.mjs && node scripts/mux-voice.mjs`. The recorder drives the real UI, waits for each run to settle, writes `demo/cues.json`, and the mux places the narration on those cues. Script and cue table: [demo/narration.md](demo/narration.md).
+| Variable                      | Default    | Purpose                                                                        |
+| ----------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| `REDPOLL_PORT`                | `4173`     | Runtime and CLI port                                                           |
+| `REDPOLL_DATA_DIR`            | `.redpoll` | SQLite location for runs, receipts and chat                                    |
+| `REDPOLL_PUBLIC_ORIGIN`       | unset      | Exact HTTPS origin for hosted mode; unset means loopback-only                  |
+| `REDPOLL_GITHUB_REPO`         | unset      | Issue destination as `owner/repo`                                              |
+| `REDPOLL_GITHUB_TOKEN`        | unset      | Repository-scoped token for issue delivery                                     |
+| `REDPOLL_GITHUB_MODE`         | `manual`   | `manual` publishes on request; `auto` publishes every verified run             |
+| `REDPOLL_REVIEW_TOKEN`        | unset      | Pull request review token; falls back to `REDPOLL_GITHUB_TOKEN`                |
+| `REDPOLL_REVIEW_SCENARIO`     | `removed`  | Provider scenario replayed for a review                                        |
+| `REDPOLL_WATCH_REPO`          | unset      | First-boot seed for the watch set (`owner/repo`, comma separated)              |
+| `REDPOLL_WATCH_PATH`          | unset      | First-boot seed checkout path for that repository                              |
+| `REDPOLL_MODELS`              | unset      | Ordered provider/model list, at most three; unset means deterministic planning |
+| `REDPOLL_TOOLS`               | `on`       | `off` disables the planner's read-only tools                                   |
+| `REDPOLL_CHAT_MODELS`         | unset      | Separate route for the analyst; falls back to `REDPOLL_MODELS`                 |
+| `REDPOLL_CHAT`                | `on`       | `off` disables the analyst and its endpoints                                   |
+| `REDPOLL_ALLOW_CREDENTIALS`   | unset      | `1` lets hosted mode start with credentials present                            |
+| `REDPOLL_SCHEDULE_CRON`       | unset      | 5-, 6- or 7-part cron for unattended replays                                   |
+| `REDPOLL_SCHEDULE_SCENARIO`   | `removed`  | Scenario each scheduled fire replays                                           |
+| `REDPOLL_COMPATIBLE_BASE_URL` | unset      | Base URL for OpenAI-compatible providers (HTTPS or loopback HTTP)              |
+| `REDPOLL_COMPATIBLE_API_KEY`  | `redpoll`  | Key sent to that endpoint                                                      |
+| `REDPOLL_MODEL_URL`           | unset      | Legacy single-endpoint chat completions URL                                    |
+| `REDPOLL_MODEL`               | unset      | Legacy model name; required with `REDPOLL_MODEL_URL`                           |
+| `REDPOLL_MODEL_TOKEN`         | unset      | Legacy endpoint token                                                          |
+| `OPENAI_API_KEY`              | unset      | Credential for `openai` in `REDPOLL_MODELS`                                    |
+| `ANTHROPIC_API_KEY`           | unset      | Credential for `anthropic` in `REDPOLL_MODELS`                                 |
+| `GOOGLE_API_KEY`              | unset      | Credential for `google` in `REDPOLL_MODELS`                                    |
+| `OPENROUTER_API_KEY`          | unset      | Credential for `openrouter` in `REDPOLL_MODELS`                                |
+| `GROQ_API_KEY`                | unset      | Credential for `groq` in `REDPOLL_MODELS`                                      |
+| `DEEPSEEK_API_KEY`            | unset      | Credential for `deepseek` in `REDPOLL_MODELS`                                  |
+| `MISTRAL_API_KEY`             | unset      | Credential for `mistral` in `REDPOLL_MODELS`                                   |
+| `CEREBRAS_API_KEY`            | unset      | Credential for `cerebras` in `REDPOLL_MODELS`                                  |
+| `XAI_API_KEY`                 | unset      | Credential for `xai` in `REDPOLL_MODELS`                                       |
 
-## Deploy and verify
+## Safety and limits
 
-Two supported run paths. A judge can use either; both serve the same console.
+Every control is enforced in code, not in a prompt. [SAFETY.md](SAFETY.md)
+names the enforcement point and the test behind each one.
 
-```sh
-# Path 1 — Node on loopback, live model and GitHub available
-pnpm install --frozen-lockfile && pnpm demo
+- **Data, not instructions.** Provider payloads, repository files and tool
+  results reach the models as labelled evidence. The planner sees only
+  registered check identifiers and the changed field names those checks read;
+  unregistered field names never enter the prompt, so an injection in a field
+  name has nothing to reach for.
+- **Allowlisted fetches.** Provider reads are `GET` only, reject redirects,
+  require a JSON object, and stop at 6 s and 1 MiB. Only the configured base
+  URL and the tracked operation are read.
+- **Watch scoping.** A review refuses a pull request from a repository that is
+  not under watch. Analyst repository tools resolve only inside watched
+  checkouts, with the read, traversal and secret exclusions above.
+- **Secret exclusion.** `.env*`, private keys, `id_rsa`, `id_ed25519`,
+  `credentials*` and the skipped directories are never returned, even inside a
+  watched checkout.
+- **Budgets.** Four concurrent runs; 10 analyst questions per run and 30 per
+  session; 14 tool calls per question; a 48-run history window; hosted mode adds
+  12 runs per hour per session, 30 runs per minute across the instance and
+  24-hour expiry of demo records.
+- **HTTP surface.** Requests must match the runtime origin, carry a JSON
+  content type and fit in 1 KiB; the server times out a request after 10 s.
+- **Hosted mode.** An exact HTTPS origin, per-browser session cookies scoping
+  every run, export, stream and receipt, and a refusal to start when model,
+  GitHub or review credentials are present unless `REDPOLL_ALLOW_CREDENTIALS=1`
+  says otherwise.
+- **Kill switch.** `POST /api/runs/<id>/stop` aborts the run's controller and
+  every in-flight provider read before the issue transaction. Once automatic
+  delivery has begun, Stop returns a conflict and the delivery reconciles
+  against the remote marker instead of pretending nothing happened.
+- **Browser surface.** Destructive operations are not exposed to the console;
+  delivery is limited to the server-configured repository and requires an
+  explicit publish unless `auto` mode was chosen.
 
-# Path 2 — container, hosted fixture mode, nothing to install but Docker
-docker compose up --build
-```
+The deploy guide covers the proxy, volume and hosted boundary in detail:
+[deploy](docs/deploy.md).
 
-Both answer on [127.0.0.1:4173](http://127.0.0.1:4173) and expose `/healthz`. The [deploy guide](docs/deploy.md) covers the hosted HTTPS variant, the exact environment variables, the security boundary between the two modes, and troubleshooting.
-
-`docker compose up --build` starts the fixture console on loopback with a persistent volume. For an HTTPS deployment, see [hosting](docs/deploy.md). Optional local settings are documented in [.env.example](.env.example).
+## Verification
 
 ```sh
 pnpm install --frozen-lockfile
@@ -118,16 +532,101 @@ pnpm exec playwright install chromium
 pnpm verify
 ```
 
-`verify` runs Biome, TypeScript, HTTP and integration checks, and Chromium on desktop and mobile viewports. [Recorded runs](traces/README.md) and the [judge guide](JUDGE.md) are included. The [phase log](phases.md) records local timings and remaining submission checks.
+`pnpm verify` runs, in order:
 
-## Roadmap
+| Step            | Command          | Coverage                                                                                                                      |
+| --------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Lint and format | `pnpm check`     | Biome over the whole tree                                                                                                     |
+| Types           | `pnpm typecheck` | `tsc --noEmit`, strict                                                                                                        |
+| Node tests      | `pnpm test`      | `tests/*.test.mjs` against the real replay engine, SQLite, planner, review and hosted mode                                    |
+| Browser         | `pnpm test:e2e`  | Playwright on Chromium at desktop 1280×850 and a Pixel 7 viewport, against intercepted HTTP/SSE and the live loopback runtime |
 
-Now: verified replay with deduplicated receipts, Mastra planner with ordered provider failover, hosted fixture budgets, and the charted console.
+`pnpm trap-pack` regenerates the hostile-input report from 14 internal cases
+(model output, provider specs, provider payloads) into
+`traces/trap-pack.json`. CI runs the same sequence in
+`.github/workflows/verify.yml`. Recorded local timings in [phases.md](phases.md)
+— Node 25.2.1 on the development machine — are 342 ms to start the process,
+211 ms for the first scenario, and 79 ms median / 112 ms p95 for 20 warmed
+breaking replays; they exclude browser load, GitHub, model latency and larger
+specs.
 
-Next: scheduled profile watches, side-by-side run comparison, and a provider evaluation matrix covering selection accuracy, latency, token usage and fallback rate.
+Recorded replay evidence lives in [traces](traces/README.md). No paid model run,
+GitHub write or official Trap Pack execution is claimed here; external
+integrations are exercised only when credentials are configured.
 
-Later: GitHub App installations, multi-operation coverage, durable execution and native spec ingestion. The [roadmap](docs/roadmap.md) states acceptance criteria for every item, plus what is explicitly out of scope.
+## Architecture
 
-## Design credits
+```mermaid
+flowchart LR
+    UI["Console (five tabs)"] -->|HTTP + SSE| API["Runtime server"]
+    API --> ENGINE["Replay engine"]
+    ENGINE -->|previous / current| PROVIDER["Provider sandbox"]
+    ENGINE -->|declared checks| PROFILE["redpoll.profile.json"]
+    ENGINE --> GATE{"Verified regression?"}
+    GATE -->|yes| RECEIPT["Issue receipt"]
+    GATE -->|no| TRACE["Run evidence"]
+    RECEIPT --> GH["GitHub issue"]
+    GRAPH["Code graph"] --> REVIEW["Pull request review"]
+    RECEIPT --> REVIEW
+```
 
-Redpoll bundles [BDO Grotesk](https://github.com/LCTipografi/BDO-Grotesk) and [Commit Mono](https://github.com/eigilnikolajsen/commit-mono). Charts follow the MIT-licensed [Bklit UI](https://github.com/bklit/bklit-ui) ring and grid components, with [Framer Motion](https://motion.dev/docs/react) for motion. See the [font licenses](apps/web/fonts/) and [chart license](apps/web/vendor/bklit/LICENSE).
+| Path                            | Responsibility                                                                      |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `apps/web/index.html`           | Console markup, tab shells, panel mount points                                      |
+| `apps/web/runtime.tsx`          | Tabs, API calls, live run stream, history, stop, planner card, settings             |
+| `apps/web/analytics.tsx`        | Overview: metric cards, duration chart, watched repositories, latest verdict        |
+| `apps/web/insights.tsx`         | Insights: outcome ring, distribution, stage cost, resilience, coverage, planner mix |
+| `apps/web/chat.tsx`             | Ask: streaming conversation and tool chips                                          |
+| `apps/web/charts.tsx`           | Chart primitives: area, sparkline, histogram, bar rows, ring                        |
+| `apps/web/console.css`          | Design system: square panels, hairline rules, hatching, breakpoints                 |
+| `apps/cli/redpoll.ts`           | Every CLI command and its exit codes                                                |
+| `apps/runtime/server.ts`        | HTTP routes, origin and body guards, runtime config, planner probe                  |
+| `apps/runtime/replay.ts`        | Field comparison, check replay, verdict gate, receipts, chat log                    |
+| `apps/runtime/watch.ts`         | Watch set, checkouts, declared profiles, Graphify indexing                          |
+| `apps/runtime/workflow.ts`      | Mastra scheduled trigger                                                            |
+| `apps/runtime/demo-session.ts`  | Hosted sessions, budgets and expiry                                                 |
+| `apps/runtime/config.ts`        | Credential conflict and review configuration                                        |
+| `apps/mcp/server.ts`            | MCP stdio server and its four tools                                                 |
+| `packages/contracts/http.ts`    | Bounded JSON client and OpenAPI field delta                                         |
+| `packages/contracts/profile.ts` | Declared-profile parsing, previous/current comparison, verdict                      |
+| `packages/planner/plan.ts`      | Planner orchestration: deterministic order, failover, cache, usage                  |
+| `packages/planner/mastra.ts`    | Provider routes, native and compatible models, ranker                               |
+| `packages/planner/chat.ts`      | Run analyst, its fifteen tools and the evidence digest                              |
+| `packages/planner/tools.ts`     | The planner's four read-only tools                                                  |
+| `packages/planner/repo.ts`      | Bounded read-only repository reader                                                 |
+| `packages/github/delivery.ts`   | Issue delivery and marker reconciliation                                            |
+| `packages/github/review.ts`     | Pull request review, comment upsert, check runs                                     |
+| `packages/review/graph.ts`      | Graphify graph loading and traversal                                                |
+| `fixtures/provider.ts`          | Versioned OpenAPI specs and payloads                                                |
+| `fixtures/scenarios.ts`         | Bundled provider scenarios                                                          |
+| `fixtures/shipment-probes.ts`   | Pinned consumer assertions                                                          |
+| `tests/`                        | Node tests and `tests/browser` Playwright specs                                     |
+
+## Roadmap and credits
+
+**Now** — verified old/new replay with deduplicated receipts; Mastra planner
+with ordered provider failover; hosted fixture with session budgets; the charted
+console; the run and project analyst; watched repositories and pull request
+review through the Graphify code graph; unattended cron; the MCP server.
+
+**Next** — scheduled profile watches, run comparison across revisions, a
+provider evaluation matrix, and a retention and trend window.
+
+**Later** — GitHub App installations, multi-operation coverage, durable
+execution, native spec ingestion.
+
+Explicitly out of scope: accepting arbitrary repositories, URLs or shell
+commands from a public endpoint; letting a model decide the verdict, issue body
+or destination; a Rust rewrite. [docs/roadmap.md](docs/roadmap.md) states the
+acceptance criteria for every item.
+
+Redpoll bundles [BDO Grotesk](https://github.com/LCTipografi/BDO-Grotesk) and
+[Commit Mono](https://github.com/eigilnikolajsen/commit-mono) (the
+[font licenses](apps/web/fonts/) sit beside the files). Charts follow the
+MIT-licensed [Bklit UI](https://github.com/bklit/bklit-ui) ring and grid
+components ([license](apps/web/vendor/bklit/LICENSE)), with
+[Framer Motion](https://motion.dev/docs/react) for animation and reduced-motion
+paths. Code graphs come from
+[Graphify](https://github.com/Graphify-Labs/graphify); model access and the
+scheduled workflow use [Mastra](https://mastra.ai). The judge runbook is
+[JUDGE.md](JUDGE.md); the phase log is [phases.md](phases.md).

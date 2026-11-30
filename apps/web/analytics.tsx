@@ -6,6 +6,7 @@ import {
   useReducedMotion,
   useTransform,
 } from "framer-motion";
+import type { ReactNode } from "react";
 import { useEffect, useMemo } from "react";
 import { AreaChart, Sparkline } from "./charts.tsx";
 import {
@@ -90,8 +91,8 @@ function Stats({ recent }: { recent: readonly Run[] }) {
         label="Verified breaks"
         note={
           data.rate === undefined
-            ? "No finished replays yet"
-            : `${data.rate}% of finished replays`
+            ? "No finished runs"
+            : `${data.rate}% of finished runs`
         }
         value={data.breaks}
       />
@@ -108,93 +109,212 @@ function Stats({ recent }: { recent: readonly Run[] }) {
         color="var(--gray)"
         index={3}
         label="Model-planned"
-        note={`${data.tokens.toLocaleString()} tokens · ${data.cached} cached`}
-        unit={`/ ${data.planned}`}
+        note={`of ${data.planned} planned`}
         value={data.modelled}
       />
     </div>
   );
 }
 
-function Stages({ run, names }: { run?: Run; names: Names }) {
-  const reduce = useReducedMotion();
-  let previous = Date.parse(run?.events[0]?.at ?? "");
-  const steps = stages.map(([id, label, legacy]) => {
-    const event = run?.events.find((entry) =>
-      entry.stage ? entry.stage === id : legacy.test(entry.message),
-    );
-    const at = Date.parse(event?.at ?? "");
-    const ms = at - previous;
-    previous = at;
-    return { id, label, done: Boolean(event), ms };
-  });
+/**
+ * The stage progression is no longer part of Overview: the Runs tab owns the
+ * run trace. The list stays rendered inside the hidden #pipeline because the
+ * console spec reads the five completed stage states from this DOM.
+ */
+function Stages({ run }: { run?: Run }) {
+  const steps = stages.map(([id, label, legacy]) => ({
+    id,
+    label,
+    done: Boolean(
+      run?.events.find((entry) =>
+        entry.stage ? entry.stage === id : legacy.test(entry.message),
+      ),
+    ),
+  }));
   const active =
     run?.status === "Running" ? steps.findIndex(({ done }) => !done) : -1;
-  const max = Math.max(
-    1,
-    ...steps.map(({ ms }) => (Number.isFinite(ms) ? ms : 0)),
-  );
-
   return (
-    <div className="panel pipeline-panel">
-      <header className="pipeline-heading">
+    <ol className="stage-grid" aria-label="Replay progression">
+      {steps.map(({ id, label, done }, index) => (
+        <li
+          key={id}
+          data-state={
+            done
+              ? "Complete"
+              : index === active
+                ? "Running"
+                : run && run.status !== "Running"
+                  ? "Not reached"
+                  : "Queued"
+          }
+          aria-current={index === active ? "step" : undefined}
+        >
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type WatchedRepo = {
+  repo: string;
+  profile: string;
+  profilePresent: boolean;
+  graphPresent: boolean;
+  nodes: number;
+  edges: number;
+};
+
+function Watched({ repos }: { repos: readonly WatchedRepo[] }) {
+  return (
+    <section className="panel watched-panel" aria-labelledby="watched-title">
+      <header className="panel-heading">
         <div>
-          <h2>Replay stages</h2>
-          <p>
-            {run
-              ? (names[run.scenario] ?? run.scenario)
-              : "Run a scenario to see each stage and its timing."}
-          </p>
+          <h2 id="watched-title">Watched repositories</h2>
+          <p>Declared profile and indexed graph.</p>
         </div>
-        {run && (
-          <span className={`verdict ${tone(run.status)}`}>
-            {run.publishing ? "Delivering issue" : run.status}
-          </span>
-        )}
+        <span className="chart-window">
+          {repos.length ? `${repos.length} watched` : "none"}
+        </span>
       </header>
-      <ol className="stage-grid" aria-label="Replay progression">
-        {steps.map(({ id, label, done, ms }, index) => {
-          const running = index === active;
-          const timed = Number.isFinite(ms) && ms >= 0;
-          const state = done
-            ? "Complete"
-            : running
-              ? "Running"
-              : run?.status === "Running" || !run
-                ? "Queued"
-                : "Not reached";
-          return (
-            <li
-              key={id}
-              data-state={state}
-              aria-current={running ? "step" : undefined}
-            >
-              <div className="stage-label">
-                <span aria-hidden="true">
-                  {String(index + 1).padStart(2, "0")}
+      {repos.length ? (
+        <ul className="watched-list">
+          {repos.map(
+            ({ repo, profile, profilePresent, graphPresent, nodes, edges }) => (
+              <li key={repo}>
+                <strong>{repo}</strong>
+                <span className="watched-meta">
+                  <span data-state={profilePresent ? "present" : "missing"}>
+                    {profilePresent ? profile : `${profile} not declared`}
+                  </span>
+                  <span data-state={graphPresent ? "present" : "missing"}>
+                    {graphPresent
+                      ? `${nodes} nodes · ${edges} edges`
+                      : "graph not indexed"}
+                  </span>
                 </span>
-                <strong>{label}</strong>
-              </div>
-              <div className="stage-track" aria-hidden="true">
-                {(done || running) && (
-                  <motion.span
-                    key={`${run?.id}-${id}`}
-                    initial={reduce ? false : { scaleX: 0 }}
-                    animate={{ scaleX: running ? 1 : timed ? ms / max : 0 }}
-                    transition={{ duration: 0.32, ease: "easeOut" }}
-                  />
-                )}
-                {running && <i className="stage-pulse" />}
-              </div>
-              <div className="stage-meta">
-                <span>{state}</span>
-                {timed && <span>{duration(ms)}</span>}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
+              </li>
+            ),
+          )}
+        </ul>
+      ) : (
+        <p className="empty">No repository under watch.</p>
+      )}
+    </section>
+  );
+}
+
+function VerdictRow({
+  label,
+  value,
+  run,
+  pick,
+  locked,
+}: {
+  label: string;
+  value: ReactNode;
+  run: Run;
+  pick: PickRun;
+  locked: boolean;
+}) {
+  return (
+    <li>
+      <button
+        className="verdict-row"
+        disabled={locked}
+        onClick={() => pick(run)}
+        type="button"
+      >
+        <span className="verdict-row-label">{label}</span>
+        <span className="verdict-row-arrow" aria-hidden="true">
+          →
+        </span>
+        <span className="verdict-row-value">{value}</span>
+      </button>
+    </li>
+  );
+}
+
+function Latest({
+  run,
+  names,
+  pick,
+  locked,
+}: {
+  run?: Run;
+  names: Names;
+  pick: PickRun;
+  locked: boolean;
+}) {
+  if (!run)
+    return (
+      <section className="panel latest-panel" aria-labelledby="latest-title">
+        <header className="panel-heading">
+          <div>
+            <h2 id="latest-title">Latest verdict</h2>
+            <p>Newest replay.</p>
+          </div>
+        </header>
+        <p className="empty">
+          Run a scenario to see each stage and its timing.
+        </p>
+      </section>
+    );
+  const failing = run.probes.find(({ after }) => after && !after.passed);
+  const compared = run.probes.some(({ after }) => after);
+  return (
+    <section className="panel latest-panel" aria-labelledby="latest-title">
+      <header className="panel-heading">
+        <div>
+          <h2 id="latest-title">Latest verdict</h2>
+          <p>{names[run.scenario] ?? run.scenario}</p>
+        </div>
+        <span className="chart-window">{stamp(run.events[0]?.at)}</span>
+      </header>
+      <ul className="verdict-rows">
+        <VerdictRow
+          label="Verdict"
+          locked={locked}
+          pick={pick}
+          run={run}
+          value={<span className={tone(run.status)}>{run.status}</span>}
+        />
+        <VerdictRow
+          label="Failing check"
+          locked={locked}
+          pick={pick}
+          run={run}
+          value={failing?.name ?? (compared ? "None" : "Pending")}
+        />
+        <VerdictRow
+          label="Fields"
+          locked={locked}
+          pick={pick}
+          run={run}
+          value={
+            run.changes ? (
+              <span className="verdict-fields">
+                <span className="red">
+                  − {run.changes.removed.join(", ") || "none"}
+                </span>
+                <span className="green">
+                  + {run.changes.added.join(", ") || "none"}
+                </span>
+              </span>
+            ) : (
+              "Not compared"
+            )
+          }
+        />
+        <VerdictRow
+          label="Receipt"
+          locked={locked}
+          pick={pick}
+          run={run}
+          value={run.issue?.id ?? "No issue filed"}
+        />
+      </ul>
+    </section>
   );
 }
 
@@ -270,6 +390,7 @@ export function renderOverview(
   names: Names,
   pick: PickRun,
   locked: boolean,
+  repos: readonly WatchedRepo[],
 ): void {
   mount(
     "stats",
@@ -280,7 +401,7 @@ export function renderOverview(
   mount(
     "pipeline",
     <MotionConfig reducedMotion={motionMode()}>
-      <Stages names={names} run={selected} />
+      <Stages run={selected} />
     </MotionConfig>,
   );
   mount(
@@ -293,6 +414,18 @@ export function renderOverview(
         recent={recent}
         selected={selected}
       />
+    </MotionConfig>,
+  );
+  mount(
+    "watched",
+    <MotionConfig reducedMotion={motionMode()}>
+      <Watched repos={repos} />
+    </MotionConfig>,
+  );
+  mount(
+    "latest",
+    <MotionConfig reducedMotion={motionMode()}>
+      <Latest locked={locked} names={names} pick={pick} run={recent[0]} />
     </MotionConfig>,
   );
 }

@@ -9,6 +9,7 @@ import {
   readJsonObject,
   responseFields,
 } from "../../packages/contracts/http.ts";
+import { redact } from "../../packages/contracts/redact.ts";
 import type {
   createGitHubDelivery,
   DeliveryResult,
@@ -21,7 +22,12 @@ type Status =
   | "No break"
   | "Stopped"
   | "Inconclusive";
-type Result = { payload: Shipment; actual: unknown; passed: boolean };
+type Result = {
+  payload: Shipment;
+  actual: unknown;
+  passed: boolean;
+  ms?: number;
+};
 type ProbeResult = {
   id: string;
   name: string;
@@ -69,11 +75,31 @@ export function createReplay(
   plan = createPlanner(),
 ) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      body TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (run_id, seq)
+    );
     CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS issues (
       id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, title TEXT NOT NULL, draft TEXT NOT NULL
     );
   `);
+  const chatList = db.prepare(
+    "SELECT seq, role, body, at FROM chat_messages WHERE run_id = ? ORDER BY seq",
+  );
+  const chatNext = db.prepare(
+    "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM chat_messages WHERE run_id = ?",
+  );
+  const chatInsert = db.prepare(
+    "INSERT INTO chat_messages (run_id, seq, role, body, at) VALUES (?, ?, ?, ?, ?)",
+  );
+  const chatPrune = db.prepare(
+    "DELETE FROM chat_messages WHERE run_id = ? AND seq <= ?",
+  );
   const active = new Map<string, AbortController>();
   const subscribers = new Map<string, Set<(run: Run) => void>>();
   const persist = db.prepare(
@@ -177,7 +203,9 @@ export function createReplay(
         ["before", previous],
         ["after", current],
       ] as const) {
+        const started = performance.now();
         const payload = await readJsonObject(`${url}/shipments/demo`, signal);
+        const ms = Math.round(performance.now() - started);
         signal.throwIfAborted();
         for (const id of run.plan.order) {
           const index = probes.findIndex((entry) => entry.id === id);
@@ -187,6 +215,7 @@ export function createReplay(
             payload,
             actual: actual ?? null,
             passed: actual === expected,
+            ms,
           };
         }
         record(
@@ -211,15 +240,17 @@ export function createReplay(
         const fingerprint = demoSession ? `demo:${hash}` : hash;
         const id = hash.slice(0, 16);
         const title = "Restore shipment state after provider change";
-        const draft = [
-          title,
-          "GET /shipments/{id}",
-          legacy.source,
-          `Consumer revision: ${revision}`,
-          `Previous API: PASS, ${JSON.stringify(legacy.before?.payload)}`,
-          `Current API: FAIL, expected ${expected}, ${JSON.stringify(legacy.after?.payload)}`,
-          "Suggested migration: use status with state as a compatibility fallback.",
-        ].join("\n");
+        const draft = redact(
+          [
+            title,
+            "GET /shipments/{id}",
+            legacy.source,
+            `Consumer revision: ${revision}`,
+            `Previous API: PASS, ${JSON.stringify(legacy.before?.payload)}`,
+            `Current API: FAIL, expected ${expected}, ${JSON.stringify(legacy.after?.payload)}`,
+            "Suggested migration: use status with state as a compatibility fallback.",
+          ].join("\n"),
+        );
         db.exec("BEGIN IMMEDIATE");
         try {
           const result = db
@@ -290,6 +321,32 @@ export function createReplay(
     get,
     list,
     issue,
+    chat(runId: string) {
+      return (
+        chatList.all(runId) as Array<{
+          seq: number;
+          role: string;
+          body: string;
+          at: string;
+        }>
+      ).map(({ seq, role, body, at }) => ({
+        seq,
+        role,
+        at,
+        ...(JSON.parse(body) as Record<string, unknown>),
+      }));
+    },
+    appendChat(runId: string, role: "user" | "analyst", body: unknown) {
+      const next = (chatNext.get(runId) as { next: number }).next;
+      chatInsert.run(
+        runId,
+        next,
+        role,
+        JSON.stringify(body),
+        new Date().toISOString(),
+      );
+      if (next > 40) chatPrune.run(runId, next - 40);
+    },
     draft(id: string) {
       const run = get(id);
       if (!github || run?.status !== "Break verified" || !run.issue) return;

@@ -125,7 +125,8 @@ test("the run analyst answers from the recorded evidence", async ({ page }) => {
   await page.goto("/");
   await run(page, "removed");
   await expect(page.locator("#verdict")).toHaveText("Break verified");
-  await openTab(page, "Runs");
+  await openTab(page, "Ask");
+  await expect(page.locator("#chat .panel.chat")).toBeVisible();
 
   const suggestions = page.locator(".chat-suggestions button");
   await expect(suggestions).toHaveCount(3);

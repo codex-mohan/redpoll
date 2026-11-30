@@ -46,7 +46,10 @@ export type AffectedFile = {
 const relations: Record<string, true> = { imports_from: true, calls: true };
 
 export function normalise(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
+  return path
+    .replaceAll("\\", "/")
+    .replace(/\/{2,}/g, "/")
+    .replace(/^\.\//, "");
 }
 
 export function loadGraph(
@@ -72,10 +75,11 @@ export function loadGraph(
  * importers, not by what it imports.
  */
 export function affectedFiles(
-  graph: CodeGraph,
+  graph: CodeGraph | undefined,
   changed: readonly string[],
   options: { maxHops?: number; direction?: "incoming" | "outgoing" } = {},
 ): AffectedFile[] {
+  if (!graph) return [];
   const maxHops = options.maxHops ?? 3;
   const incoming = (options.direction ?? "incoming") === "incoming";
   const wanted = new Set(changed.map(normalise));
@@ -149,7 +153,7 @@ export function affectedFiles(
 
 /** Registered consumer files among the affected set, with the reason they matched. */
 export function consumersTouched(
-  graph: CodeGraph,
+  graph: CodeGraph | undefined,
   changed: readonly string[],
   consumerFiles: readonly string[],
   options: { maxHops?: number } = {},

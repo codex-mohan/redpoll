@@ -9,32 +9,36 @@
     },
     {
       "line": 2,
-      "at": 7.2,
-      "text": "It replays the same assertion on both API versions. Nothing is filed unless it passes before and fails after."
+      "at": 7.0,
+      "text": "Redpoll replays a repository's declared checks against the previous and the current API. It acts only on a pass that becomes a failure."
     },
     {
       "line": 3,
-      "at": 15.2,
-      "text": "Verified proof, one deduplicated receipt, a planning agent with read-only tools, and an unattended schedule with a kill switch."
+      "at": 17.0,
+      "text": "A watched repository, a declared profile, a streaming analyst, pull request review with a check run, and an MCP server for coding agents."
     },
-    { "line": 4, "at": 25.4, "text": "This is the console, recorded live." }
+    {
+      "line": 4,
+      "at": 28.0,
+      "text": "This is the console, recorded live."
+    }
   ],
   "run": [
     {
       "line": 5,
-      "text": "A provider ships a release, and the response changes. No one touched the consumer code."
+      "text": "Overview: the last verdict, the replay metrics, the duration chart, and the repositories under watch."
     },
     {
       "line": 6,
-      "text": "Redpoll replays the same assertion against the previous and the current API."
+      "text": "Each repository declares what it reads. Those checks own the verdict, not the model."
     },
     {
       "line": 7,
-      "text": "Compare the specs, rank the checks, replay both sides. No input from here."
+      "text": "A breaking release. Compare the specifications, then replay."
     },
     {
       "line": 8,
-      "text": "The legacy consumer passes on the old payload, and fails on the new one."
+      "text": "The legacy consumer passes on the previous payload and fails on the current one."
     },
     {
       "line": 9,
@@ -42,15 +46,15 @@
     },
     {
       "line": 10,
-      "text": "Removed field, both raw payloads, and the exact source line of the assertion."
+      "text": "Removed field, both raw payloads, and the source line of the assertion."
     },
     {
       "line": 11,
-      "text": "One issue receipt, keyed by a fingerprint over the change and the consumer revision."
+      "text": "One receipt, keyed by the change and the consumer revision."
     },
     {
       "line": 12,
-      "text": "Run it again. The same receipt is reused, so there is no duplicate issue."
+      "text": "Ask the analyst. The answer streams, and it reads the run, the project, and the watched checkout."
     },
     {
       "line": 13,
@@ -58,23 +62,15 @@
     },
     {
       "line": 14,
-      "text": "A slow provider. Stop aborts the read in flight, and keeps the partial evidence."
+      "text": "Insights: outcomes, duration distribution, where the time goes."
     },
     {
       "line": 15,
-      "text": "Every stage is timestamped, including the cancellation. The run exports as JSON."
+      "text": "Settings: the watched repositories, their profiles and graphs, the provider route, the schedule."
     },
     {
       "line": 16,
-      "text": "Insights: outcomes, duration distribution, where the time goes, pass rate before and after."
-    },
-    {
-      "line": 17,
-      "text": "Settings shows the effective provider route, the schedule, delivery, and retention."
-    },
-    {
-      "line": 18,
-      "text": "Clone it, install it, run it. The same replay, on your machine, in under a minute."
+      "text": "Review maps a pull request through the code graph, and agents call the same evidence over MCP. Clone it and run it."
     }
   ]
 }

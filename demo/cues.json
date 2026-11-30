@@ -1,75 +1,65 @@
 {
-  "durationSeconds": 119.42,
+  "durationSeconds": 107.94,
   "cues": [
     {
-      "at": 1.39,
+      "at": 1.31,
       "step": "01 · THE JOB",
-      "text": "A provider ships a release. Nothing in the consumer repo changed."
+      "text": "A provider ships a release. Nothing in the consumer repository changed."
     },
     {
-      "at": 7.82,
-      "step": "02 · TRIGGER",
-      "text": "One replay: the same assertion against the previous and current API."
+      "at": 9.02,
+      "step": "02 · WATCHED REPOSITORIES",
+      "text": "Each repository declares what it reads. Those checks own the verdict."
     },
     {
-      "at": 14.24,
-      "step": "03 · UNATTENDED",
-      "text": "Compare specs → rank checks → replay both sides. No keyboard from here."
+      "at": 15.2,
+      "step": "03 · TRIGGER",
+      "text": "A breaking release: compare the specifications, then replay both sides."
     },
     {
-      "at": 21.98,
+      "at": 25.75,
       "step": "04 · EVIDENCE",
       "text": "Same assertion: passes on the previous payload, fails on the current one."
     },
     {
-      "at": 27.81,
+      "at": 31.3,
       "step": "05 · PROOF",
       "text": "The surviving control consumer still passes, so the break is attributable."
     },
     {
-      "at": 36.13,
+      "at": 38.92,
       "step": "06 · PROOF",
       "text": "Removed field, both raw payloads, and the exact source line."
     },
     {
-      "at": 42.81,
+      "at": 44.41,
       "step": "07 · RECEIPT",
-      "text": "One issue receipt, keyed by a fingerprint over the change and the consumer revision."
+      "text": "One receipt, keyed by the change and the consumer revision."
     },
     {
-      "at": 56.31,
-      "step": "08 · DEDUPLICATION",
-      "text": "Run it again: the same receipt is reused. No duplicate issue."
+      "at": 63.15,
+      "step": "08 · ANALYST",
+      "text": "The answer streams, and it reads the run, the project, and the watched checkout."
     },
     {
-      "at": 68.37,
+      "at": 76.94,
       "step": "09 · NO FALSE POSITIVES",
       "text": "Additive release: both checks pass, so nothing is filed."
     },
     {
-      "at": 73.5,
-      "step": "10 · KILL SWITCH",
-      "text": "A slow provider. Stop aborts the in-flight read and keeps partial evidence."
-    },
-    {
-      "at": 83.84,
-      "step": "11 · AUDIT TRAIL",
-      "text": "Every stage is timestamped, including the cancellation. The run exports as JSON."
-    },
-    {
-      "at": 92.52,
-      "step": "12 · AGGREGATES",
+      "at": 83.45,
+      "step": "10 · AGGREGATES",
       "text": "Insights: outcomes, duration distribution, stage cost, pass rate before and after."
     },
     {
-      "at": 103.29,
-      "step": "13 · CONFIG",
-      "text": "Settings: effective provider route, schedule, delivery, retention."
+      "at": 91.04,
+      "step": "11 · CONFIGURATION",
+      "text": "Watched repositories with their profiles and graphs, the provider route, the schedule."
     },
     {
-      "at": 111.55,
-      "step": "14 · REPRODUCE",
-      "text": "Clone it, install it, run it. The same replay, on your machine, in under a minute."
+      "at": 99.41,
+      "step": "12 · REPRODUCE",
+      "text": "Review maps a pull request through the code graph; agents call the same evidence over MCP. Clone it and run it."
     }
   ]
 }

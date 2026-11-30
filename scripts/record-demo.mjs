@@ -29,9 +29,12 @@ const data = mkdtempSync(join(tmpdir(), "redpoll-demo-"));
 const videoDir = resolve("demo");
 mkdirSync(videoDir, { recursive: true });
 
-const manifest = JSON.parse(
-  readFileSync(join(videoDir, "voice", "manifest.json"), "utf8"),
-);
+const manifest = (() => {
+  const parsed = JSON.parse(
+    readFileSync(join(videoDir, "voice2", "manifest.json"), "utf8"),
+  );
+  return Array.isArray(parsed) ? parsed : parsed.lines;
+})();
 const lineMs = (line) => Math.round((manifest[line - 1].duration + 0.7) * 1000);
 
 let runtime = spawn(
@@ -53,6 +56,17 @@ await Promise.race([
     setTimeout(() => reject(new Error("runtime did not start")), 15000),
   ),
 ]);
+
+// Seed the watch the way an operator would, so the console is not empty.
+await fetch(`${origin}/api/watch`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    repo: "codex-mohan/redpoll",
+    checkout: process.cwd(),
+    consumers: ["fixtures/shipment-probes.ts"],
+  }),
+});
 
 // Real runs before recording, so the charts are populated. The last one must
 // be a clean "No break", otherwise the console opens on an inconclusive run.
@@ -215,24 +229,25 @@ await page.waitForTimeout(500);
 
 await caption(
   "01 · THE JOB",
-  "A provider ships a release. Nothing in the consumer repo changed.",
+  "A provider ships a release. Nothing in the consumer repository changed.",
 );
-await hold(1);
+await hold(5);
 
 await caption(
-  "02 · TRIGGER",
-  "One replay: the same assertion against the previous and current API.",
+  "02 · WATCHED REPOSITORIES",
+  "Each repository declares what it reads. Those checks own the verdict.",
+);
+await glide("#watched");
+await hold(6);
+
+await caption(
+  "03 · TRIGGER",
+  "A breaking release: compare the specifications, then replay both sides.",
 );
 await pickScenario("Breaking change");
-await hold(2);
-
-await caption(
-  "03 · UNATTENDED",
-  "Compare specs → rank checks → replay both sides. No keyboard from here.",
-);
 await click("#run", 300);
 await settled();
-await hold(3);
+await hold(7);
 
 await click('[role="tab"][data-tab="runs"]', 400);
 await page.waitForSelector("#matrix", { state: "visible" });
@@ -240,37 +255,52 @@ await caption(
   "04 · EVIDENCE",
   "Same assertion: passes on the previous payload, fails on the current one.",
 );
-await hold(4);
+await hold(8);
 
 await caption(
   "05 · PROOF",
   "The surviving control consumer still passes, so the break is attributable.",
 );
-await hold(5);
+await hold(9);
 
 await click(".fold > summary", 500);
 await caption(
   "06 · PROOF",
   "Removed field, both raw payloads, and the exact source line.",
 );
-await hold(6);
+await hold(10);
 
 await caption(
   "07 · RECEIPT",
-  "One issue receipt, keyed by a fingerprint over the change and the consumer revision.",
+  "One receipt, keyed by the change and the consumer revision.",
 );
-await click(".fold > summary", 250);
-await hold(7);
+await hold(11);
 
-await click('[role="tab"][data-tab="overview"]', 250);
-await runScenario("Breaking change");
-await click('[role="tab"][data-tab="runs"]', 350);
-await page.waitForSelector("#issue", { state: "visible" });
-await caption(
-  "08 · DEDUPLICATION",
-  "Run it again: the same receipt is reused. No duplicate issue.",
+await click('[role="tab"][data-tab="ask"]', 500);
+await page.waitForSelector("#chat .panel.chat", { state: "visible" });
+const suggestions = page.locator(".chat-suggestions button");
+if (await suggestions.count()) await click(".chat-suggestions button");
+else {
+  await click("#chat-question", 200);
+  await page.keyboard.type("Why did the legacy consumer fail?");
+  await page.keyboard.press("Enter");
+}
+await page.waitForSelector(".chat-message.analyst", { timeout: 45000 });
+await page.waitForFunction(
+  () => {
+    const bubbles = [...document.querySelectorAll(".chat-message.analyst p")];
+    const last = bubbles[bubbles.length - 1];
+    return Boolean(last && (last.textContent ?? "").trim().length > 80);
+  },
+  null,
+  { timeout: 60000 },
 );
-await hold(8);
+await page.waitForTimeout(1200);
+await caption(
+  "08 · ANALYST",
+  "The answer streams, and it reads the run, the project, and the watched checkout.",
+);
+await hold(12);
 
 await click('[role="tab"][data-tab="overview"]', 250);
 await runScenario("Additive change");
@@ -278,47 +308,29 @@ await caption(
   "09 · NO FALSE POSITIVES",
   "Additive release: both checks pass, so nothing is filed.",
 );
-await hold(9);
-
-await caption(
-  "10 · KILL SWITCH",
-  "A slow provider. Stop aborts the in-flight read and keeps partial evidence.",
-);
-await pickScenario("Slow response");
-await click("#run", 250);
-await page.waitForTimeout(700);
-await click("#stop", 500);
-await settled(20000);
-await hold(10);
-
-await click('[role="tab"][data-tab="runs"]', 350);
-await click("#trace > summary", 450);
-await caption(
-  "11 · AUDIT TRAIL",
-  "Every stage is timestamped, including the cancellation. The run exports as JSON.",
-);
-await hold(11);
+await hold(13);
 
 await click('[role="tab"][data-tab="insights"]', 700);
 await caption(
-  "12 · AGGREGATES",
+  "10 · AGGREGATES",
   "Insights: outcomes, duration distribution, stage cost, pass rate before and after.",
 );
-await hold(12);
+await hold(14);
 
 await click('[role="tab"][data-tab="settings"]', 700);
+await glide("#watch-repos");
 await caption(
-  "13 · CONFIG",
-  "Settings: effective provider route, schedule, delivery, retention.",
+  "11 · CONFIGURATION",
+  "Watched repositories with their profiles and graphs, the provider route, the schedule.",
 );
-await hold(13);
+await hold(15);
 
 await click('[role="tab"][data-tab="overview"]', 400);
 await caption(
-  "14 · REPRODUCE",
-  "Clone it, install it, run it. The same replay, on your machine, in under a minute.",
+  "12 · REPRODUCE",
+  "Review maps a pull request through the code graph; agents call the same evidence over MCP. Clone it and run it.",
 );
-await hold(14);
+await hold(16);
 
 writeFileSync(
   join(videoDir, "cues.json"),
