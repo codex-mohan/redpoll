@@ -66,7 +66,10 @@ export type ReviewOutcome =
     }
   | { state: "skipped"; reason: string };
 
-export type ReviewSettings = { token?: string };
+export type ReviewSettings = {
+  token?: string;
+  appToken?: (ref: PullRef) => Promise<string>;
+};
 
 export type ReviewMap = {
   pull: {
@@ -122,6 +125,15 @@ export function reviewToken(env: NodeJS.ProcessEnv): string | undefined {
     env.REDPOLL_GITHUB_TOKEN?.trim() ||
     undefined
   );
+}
+
+function parsePullFromUrl(url: string): PullRef {
+  const match = /repos\/([^/]+)\/([^/]+)\//.exec(url);
+  return {
+    owner: match?.[1] ?? "",
+    repo: match?.[2] ?? "",
+    number: 0,
+  };
 }
 
 const marker = (ref: PullRef) =>
@@ -191,6 +203,7 @@ export function renderReview(
 
 export function createPullReviewer(options: {
   token?: string;
+  appToken?: (ref: PullRef) => Promise<string>;
   database: DatabaseSync;
   request?: typeof fetch;
   graph?: CodeGraph | ((ref: PullRef) => CodeGraph | undefined);
@@ -200,7 +213,10 @@ export function createPullReviewer(options: {
   scenario: string;
 }) {
   const request = options.request ?? fetch;
-  const { database, token } = options;
+  const { database } = options;
+  const resolveToken = async (ref: PullRef): Promise<string | undefined> =>
+    options.token ?? (options.appToken ? options.appToken(ref) : undefined);
+  const hasToken = () => Boolean(options.token || options.appToken);
   database.exec(`
     CREATE TABLE IF NOT EXISTS review_comments (
       repo TEXT NOT NULL,
@@ -236,19 +252,25 @@ export function createPullReviewer(options: {
       );
   }
 
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "redpoll",
-    "Content-Type": "application/json",
+  const headers = async (ref: PullRef): Promise<Record<string, string>> => {
+    const token = await resolveToken(ref);
+    return {
+      Accept: "application/vnd.github+json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "redpoll",
+      "Content-Type": "application/json",
+    };
   };
   const api = (ref: PullRef, suffix: string) =>
     `https://api.github.com/repos/${ref.owner}/${ref.repo}${suffix}`;
-  const call = (url: string, init: RequestInit = {}) =>
+  const call = async (url: string, init: RequestInit = {}, ref?: PullRef) =>
     request(url, {
       ...init,
-      headers: { ...headers, ...(init.headers ?? {}) },
+      headers: {
+        ...(await headers(ref ?? parsePullFromUrl(url))),
+        ...(init.headers ?? {}),
+      },
       redirect: "error",
       signal: init.signal ?? AbortSignal.timeout(8000),
     });
@@ -518,7 +540,10 @@ export function createPullReviewer(options: {
 
   async function review(ref: PullRef): Promise<ReviewOutcome> {
     guard(ref);
-    if (!token) throw new Error("REDPOLL_REVIEW_TOKEN is required to comment.");
+    if (!hasToken())
+      throw new Error(
+        "REDPOLL_REVIEW_TOKEN or a GitHub App is required to comment.",
+      );
     const pull = await fetchPull(ref);
     const { touched, affected } = mapPull(pull);
     if (!touched.length)

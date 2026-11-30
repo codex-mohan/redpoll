@@ -257,10 +257,16 @@ leaves the machine.
 **Dry mode** (`--dry`, `{"dry": true}`) returns the pull request, touched
 consumers with hop counts, and affected files, without replaying or writing.
 
-**Credentials.** Commenting needs `REDPOLL_REVIEW_TOKEN` (falls back to
-`REDPOLL_GITHUB_TOKEN`), a fine-grained token limited to the watched repository
-with **Pull requests: read and write**, **Issues: read and write**,
-**Checks: write** and **Metadata: read**. Without a token the runtime still
+**Credentials.** The supported path is a **GitHub App**: register one at
+`github.com/settings/apps/new` with **Contents: read**, **Pull requests: read and
+write**, **Issues: read and write**, **Checks: read and write** and **Metadata:
+read**, then set `REDPOLL_APP_ID` and `REDPOLL_APP_PRIVATE_KEY_PATH` and install
+it on the repositories. Redpoll signs a 10-minute RS256 JWT, exchanges it for a
+one-hour installation token scoped to the repositories the operator selected,
+and caches it; the installation supplies the repository list, so no token sits
+in a config file and revocation is "uninstall". A fine-grained personal token
+(`REDPOLL_REVIEW_TOKEN`, falling back to `REDPOLL_GITHUB_TOKEN`) is still
+supported for local use. Without either, the runtime still
 maps pull requests — public repositories need no credential for that — and
 answers `503` when a comment would be required. `REDPOLL_REVIEW_SCENARIO`
 selects the provider scenario to replay; it defaults to `removed`. Review is
@@ -450,39 +456,42 @@ Configuration is read once at startup and validated there; restart after
 editing `.env`. [.env.example](.env.example) carries the same list with
 comments.
 
-| Variable                      | Default    | Purpose                                                                        |
-| ----------------------------- | ---------- | ------------------------------------------------------------------------------ |
-| `REDPOLL_PORT`                | `4173`     | Runtime and CLI port                                                           |
-| `REDPOLL_DATA_DIR`            | `.redpoll` | SQLite location for runs, receipts and chat                                    |
-| `REDPOLL_PUBLIC_ORIGIN`       | unset      | Exact HTTPS origin for hosted mode; unset means loopback-only                  |
-| `REDPOLL_GITHUB_REPO`         | unset      | Issue destination as `owner/repo`                                              |
-| `REDPOLL_GITHUB_TOKEN`        | unset      | Repository-scoped token for issue delivery                                     |
-| `REDPOLL_GITHUB_MODE`         | `manual`   | `manual` publishes on request; `auto` publishes every verified run             |
-| `REDPOLL_REVIEW_TOKEN`        | unset      | Pull request review token; falls back to `REDPOLL_GITHUB_TOKEN`                |
-| `REDPOLL_REVIEW_SCENARIO`     | `removed`  | Provider scenario replayed for a review                                        |
-| `REDPOLL_WATCH_REPO`          | unset      | First-boot seed for the watch set (`owner/repo`, comma separated)              |
-| `REDPOLL_WATCH_PATH`          | unset      | First-boot seed checkout path for that repository                              |
-| `REDPOLL_MODELS`              | unset      | Ordered provider/model list, at most three; unset means deterministic planning |
-| `REDPOLL_TOOLS`               | `on`       | `off` disables the planner's read-only tools                                   |
-| `REDPOLL_CHAT_MODELS`         | unset      | Separate route for the analyst; falls back to `REDPOLL_MODELS`                 |
-| `REDPOLL_CHAT`                | `on`       | `off` disables the analyst and its endpoints                                   |
-| `REDPOLL_ALLOW_CREDENTIALS`   | unset      | `1` lets hosted mode start with credentials present                            |
-| `REDPOLL_SCHEDULE_CRON`       | unset      | 5-, 6- or 7-part cron for unattended replays                                   |
-| `REDPOLL_SCHEDULE_SCENARIO`   | `removed`  | Scenario each scheduled fire replays                                           |
-| `REDPOLL_COMPATIBLE_BASE_URL` | unset      | Base URL for OpenAI-compatible providers (HTTPS or loopback HTTP)              |
-| `REDPOLL_COMPATIBLE_API_KEY`  | `redpoll`  | Key sent to that endpoint                                                      |
-| `REDPOLL_MODEL_URL`           | unset      | Legacy single-endpoint chat completions URL                                    |
-| `REDPOLL_MODEL`               | unset      | Legacy model name; required with `REDPOLL_MODEL_URL`                           |
-| `REDPOLL_MODEL_TOKEN`         | unset      | Legacy endpoint token                                                          |
-| `OPENAI_API_KEY`              | unset      | Credential for `openai` in `REDPOLL_MODELS`                                    |
-| `ANTHROPIC_API_KEY`           | unset      | Credential for `anthropic` in `REDPOLL_MODELS`                                 |
-| `GOOGLE_API_KEY`              | unset      | Credential for `google` in `REDPOLL_MODELS`                                    |
-| `OPENROUTER_API_KEY`          | unset      | Credential for `openrouter` in `REDPOLL_MODELS`                                |
-| `GROQ_API_KEY`                | unset      | Credential for `groq` in `REDPOLL_MODELS`                                      |
-| `DEEPSEEK_API_KEY`            | unset      | Credential for `deepseek` in `REDPOLL_MODELS`                                  |
-| `MISTRAL_API_KEY`             | unset      | Credential for `mistral` in `REDPOLL_MODELS`                                   |
-| `CEREBRAS_API_KEY`            | unset      | Credential for `cerebras` in `REDPOLL_MODELS`                                  |
-| `XAI_API_KEY`                 | unset      | Credential for `xai` in `REDPOLL_MODELS`                                       |
+| Variable                       | Default    | Purpose                                                                         |
+| ------------------------------ | ---------- | ------------------------------------------------------------------------------- |
+| `REDPOLL_PORT`                 | `4173`     | Runtime and CLI port                                                            |
+| `REDPOLL_DATA_DIR`             | `.redpoll` | SQLite location for runs, receipts and chat                                     |
+| `REDPOLL_PUBLIC_ORIGIN`        | unset      | Exact HTTPS origin for hosted mode; unset means loopback-only                   |
+| `REDPOLL_GITHUB_REPO`          | unset      | Issue destination as `owner/repo`                                               |
+| `REDPOLL_GITHUB_TOKEN`         | unset      | Repository-scoped token for issue delivery                                      |
+| `REDPOLL_GITHUB_MODE`          | `manual`   | `manual` publishes on request; `auto` publishes every verified run              |
+| `REDPOLL_APP_ID`               | unset      | GitHub App id; the recommended way to authenticate writes                       |
+| `REDPOLL_APP_PRIVATE_KEY_PATH` | unset      | Path to the App private key (`.pem`), typically `.redpoll/gh-app.pem`           |
+| `REDPOLL_APP_INSTALLATION_ID`  | discovered | Optional App installation id; resolved from the repository when unset           |
+| `REDPOLL_REVIEW_TOKEN`         | unset      | Fine-grained token alternative to the App; falls back to `REDPOLL_GITHUB_TOKEN` |
+| `REDPOLL_REVIEW_SCENARIO`      | `removed`  | Provider scenario replayed for a review                                         |
+| `REDPOLL_WATCH_REPO`           | unset      | First-boot seed for the watch set (`owner/repo`, comma separated)               |
+| `REDPOLL_WATCH_PATH`           | unset      | First-boot seed checkout path for that repository                               |
+| `REDPOLL_MODELS`               | unset      | Ordered provider/model list, at most three; unset means deterministic planning  |
+| `REDPOLL_TOOLS`                | `on`       | `off` disables the planner's read-only tools                                    |
+| `REDPOLL_CHAT_MODELS`          | unset      | Separate route for the analyst; falls back to `REDPOLL_MODELS`                  |
+| `REDPOLL_CHAT`                 | `on`       | `off` disables the analyst and its endpoints                                    |
+| `REDPOLL_ALLOW_CREDENTIALS`    | unset      | `1` lets hosted mode start with credentials present                             |
+| `REDPOLL_SCHEDULE_CRON`        | unset      | 5-, 6- or 7-part cron for unattended replays                                    |
+| `REDPOLL_SCHEDULE_SCENARIO`    | `removed`  | Scenario each scheduled fire replays                                            |
+| `REDPOLL_COMPATIBLE_BASE_URL`  | unset      | Base URL for OpenAI-compatible providers (HTTPS or loopback HTTP)               |
+| `REDPOLL_COMPATIBLE_API_KEY`   | `redpoll`  | Key sent to that endpoint                                                       |
+| `REDPOLL_MODEL_URL`            | unset      | Legacy single-endpoint chat completions URL                                     |
+| `REDPOLL_MODEL`                | unset      | Legacy model name; required with `REDPOLL_MODEL_URL`                            |
+| `REDPOLL_MODEL_TOKEN`          | unset      | Legacy endpoint token                                                           |
+| `OPENAI_API_KEY`               | unset      | Credential for `openai` in `REDPOLL_MODELS`                                     |
+| `ANTHROPIC_API_KEY`            | unset      | Credential for `anthropic` in `REDPOLL_MODELS`                                  |
+| `GOOGLE_API_KEY`               | unset      | Credential for `google` in `REDPOLL_MODELS`                                     |
+| `OPENROUTER_API_KEY`           | unset      | Credential for `openrouter` in `REDPOLL_MODELS`                                 |
+| `GROQ_API_KEY`                 | unset      | Credential for `groq` in `REDPOLL_MODELS`                                       |
+| `DEEPSEEK_API_KEY`             | unset      | Credential for `deepseek` in `REDPOLL_MODELS`                                   |
+| `MISTRAL_API_KEY`              | unset      | Credential for `mistral` in `REDPOLL_MODELS`                                    |
+| `CEREBRAS_API_KEY`             | unset      | Credential for `cerebras` in `REDPOLL_MODELS`                                   |
+| `XAI_API_KEY`                  | unset      | Credential for `xai` in `REDPOLL_MODELS`                                        |
 
 ## Safety and limits
 
@@ -557,7 +566,7 @@ deterministically and live — and recorded in
 that missed. Live model runs are recorded (planner `anthropic/claude-haiku-5.5`
 through OpenRouter, analyst `deepseek/deepseek-v4.1-flash-1017`). A live GitHub
 write is not claimed: pull request review and issue delivery are exercised
-against a mock API until `REDPOLL_REVIEW_TOKEN` is configured.
+against a mock API until a GitHub App or `REDPOLL_REVIEW_TOKEN` is configured.
 
 ## Architecture
 

@@ -5,27 +5,37 @@ export type DeliveryResult =
   | { state: "delivered"; url: string; number: number; reused: boolean }
   | { state: "pending"; detail: string };
 
+export type GitHubTarget = {
+  repo: string;
+  mode: "manual" | "auto";
+};
+
 export function githubConfig(
   env: NodeJS.ProcessEnv,
-): { repo: string; token: string; mode: "manual" | "auto" } | undefined {
+  appToken?: () => Promise<string>,
+):
+  | (GitHubTarget & { token: string })
+  | (GitHubTarget & { appToken: () => Promise<string> })
+  | undefined {
   // Blank values are common in .env and compose files; treat them as unset.
   const repo = env.REDPOLL_GITHUB_REPO?.trim() || undefined;
   const mode = env.REDPOLL_GITHUB_MODE?.trim() || "manual";
   const token = env.REDPOLL_GITHUB_TOKEN?.trim() || undefined;
   if (mode !== "manual" && mode !== "auto")
     throw new Error("GitHub mode must be manual or auto.");
-  if (!repo && !token && mode === "manual") return;
+  if (!repo && !token && !appToken && mode === "manual") return;
   if (
     !repo ||
     !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo) ||
     /\/(?:\.|\.\.)$/.test(repo) ||
-    !token
+    (!token && !appToken)
   ) {
     throw new Error(
-      "Set REDPOLL_GITHUB_REPO to owner/repo and REDPOLL_GITHUB_TOKEN.",
+      "Set REDPOLL_GITHUB_REPO to owner/repo with a token or a GitHub App.",
     );
   }
-  return { repo: repo.toLowerCase(), token, mode };
+  if (appToken) return { repo: repo.toLowerCase(), mode, appToken };
+  return { repo: repo.toLowerCase(), token: token as string, mode };
 }
 
 export function createGitHubDelivery(
@@ -33,7 +43,16 @@ export function createGitHubDelivery(
   settings: NonNullable<ReturnType<typeof githubConfig>>,
   request: typeof fetch = fetch,
 ) {
-  const { repo, token } = settings;
+  const { repo } = settings;
+  const resolveToken = async (): Promise<string> =>
+    "token" in settings ? settings.token : settings.appToken();
+  const headers = async (): Promise<Record<string, string>> => ({
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${await resolveToken()}`,
+    "Content-Type": "application/json",
+    "User-Agent": "redpoll",
+    "X-GitHub-Api-Version": "2022-11-28",
+  });
   database.exec(`
     CREATE TABLE IF NOT EXISTS github_deliveries (
       repo TEXT NOT NULL, issue TEXT NOT NULL, url TEXT, number INTEGER,
@@ -54,12 +73,6 @@ export function createGitHubDelivery(
   );
   const queued = new Map<string, Promise<DeliveryResult>>();
   const endpoint = `https://api.github.com/repos/${repo}/issues`;
-  const headers = {
-    Accept: "application/vnd.github+json",
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
   const pending = (): DeliveryResult => ({
     state: "pending",
     detail:
@@ -97,7 +110,7 @@ export function createGitHubDelivery(
       const response = await request(
         `${endpoint}?state=all&per_page=100&page=${page}`,
         {
-          headers,
+          headers: await headers(),
           signal: AbortSignal.timeout(5000),
           redirect: "error",
         },
@@ -151,7 +164,7 @@ export function createGitHubDelivery(
       const { title, body } = draft(issue);
       response = await request(endpoint, {
         method: "POST",
-        headers,
+        headers: await headers(),
         body: JSON.stringify({ title, body }),
         signal: AbortSignal.timeout(8000),
         redirect: "error",

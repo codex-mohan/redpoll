@@ -12,6 +12,9 @@ export function credentialConflict(env: NodeJS.ProcessEnv, hosted: boolean) {
     "REDPOLL_GITHUB_TOKEN",
     "REDPOLL_GITHUB_REPO",
     "REDPOLL_REVIEW_TOKEN",
+    "REDPOLL_APP_ID",
+    "REDPOLL_APP_PRIVATE_KEY",
+    "REDPOLL_APP_PRIVATE_KEY_PATH",
     "REDPOLL_REVIEW_SCENARIO",
     "REDPOLL_MODELS",
     "REDPOLL_CHAT_MODELS",
@@ -28,12 +31,13 @@ export function credentialConflict(env: NodeJS.ProcessEnv, hosted: boolean) {
 export function reviewConfig(
   env: NodeJS.ProcessEnv,
   hosted: boolean,
-): { token: string; scenario: Scenario } | undefined {
+  app = false,
+): { token?: string; scenario: Scenario } | undefined {
   const token =
     env.REDPOLL_REVIEW_TOKEN?.trim() || env.REDPOLL_GITHUB_TOKEN?.trim();
-  if (!token || hosted) return;
+  if ((!token && !app) || hosted) return;
   const scenario = env.REDPOLL_REVIEW_SCENARIO?.trim() || "removed";
   if (!isScenario(scenario))
     throw new Error("REDPOLL_REVIEW_SCENARIO must name a bundled scenario.");
-  return { token, scenario };
+  return { token: token || undefined, scenario };
 }

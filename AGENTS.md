@@ -75,7 +75,9 @@ Settings; `REDPOLL_WATCH_REPO` and `REDPOLL_WATCH_PATH` only seed the first boot
 one comment per pull request updated in place, keyed by a `<!-- redpoll:review:owner/repo#n -->`
 marker and a head-SHA fingerprint. Rules: a pull request from another repository is refused;
 a replay only starts when a registered consumer is touched; commenting needs
-`REDPOLL_REVIEW_TOKEN` (falls back to `REDPOLL_GITHUB_TOKEN`); `dry` maps without a token.
+a GitHub App (`REDPOLL_APP_ID` + `REDPOLL_APP_PRIVATE_KEY_PATH`, installation
+token minted per request) or `REDPOLL_REVIEW_TOKEN` (falls back to
+`REDPOLL_GITHUB_TOKEN`); `dry` maps without credentials.
 Hosted mode refuses review credentials like every other credential.
 
 ## Code graph

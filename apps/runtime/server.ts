@@ -16,6 +16,7 @@ import {
   profileTargets,
 } from "../../packages/contracts/profile.ts";
 import { createRedactor, redact } from "../../packages/contracts/redact.ts";
+import { createAppClient, readAppAuth } from "../../packages/github/app.ts";
 import {
   createGitHubDelivery,
   githubConfig,
@@ -58,7 +59,19 @@ const data = resolve(process.env.REDPOLL_DATA_DIR ?? ".redpoll");
 mkdirSync(data, { recursive: true });
 const db = new DatabaseSync(join(data, "redpoll.sqlite"));
 db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
-const settings = githubConfig(process.env);
+const appAuth = readAppAuth(process.env);
+const appClient = appAuth ? createAppClient(appAuth) : undefined;
+const appRepo = process.env.REDPOLL_GITHUB_REPO?.trim().toLowerCase();
+const appTokenFor = (repo: string) => () => {
+  const [owner, name] = repo.split("/");
+  if (!owner || !name || !appClient)
+    throw new Error("No GitHub App installed.");
+  return appClient.tokenForRepo(owner, name).then(({ token }) => token);
+};
+const settings = githubConfig(
+  process.env,
+  appClient && appRepo ? appTokenFor(appRepo) : undefined,
+);
 const github = settings && {
   adapter: createGitHubDelivery(db, settings),
   mode: settings.mode,
@@ -164,7 +177,11 @@ const replay = createReplay(
   planner,
 );
 const schedule = publicOrigin ? undefined : cronSchedule(process.env);
-const reviewSettings = reviewConfig(process.env, Boolean(publicOrigin));
+const reviewSettings = reviewConfig(
+  process.env,
+  Boolean(publicOrigin),
+  Boolean(appClient),
+);
 const watch = createWatch({
   database: db,
   dataDir: data,
@@ -178,6 +195,10 @@ const reviewScenario = reviewSettings?.scenario ?? "removed";
 const providerBase = `http://${loopback}:${(provider.address() as AddressInfo).port}`;
 const reviewer = createPullReviewer({
   token: reviewSettings?.token,
+  appToken: appClient
+    ? (ref) =>
+        appClient.tokenForRepo(ref.owner, ref.repo).then(({ token }) => token)
+    : undefined,
   database: db,
   graph: (ref) => loadGraph(watch.graphPathFor(`${ref.owner}/${ref.repo}`)),
   consumers: (ref) => watch.consumersFor(`${ref.owner}/${ref.repo}`),
@@ -245,10 +266,15 @@ const runtimeConfig = {
   schedule: schedule ?? null,
   tools: process.env.REDPOLL_TOOLS?.trim().toLowerCase() !== "off",
   github: settings
-    ? { repo: settings.repo, mode: settings.mode, configured: true }
+    ? {
+        repo: settings.repo,
+        mode: settings.mode,
+        configured: true,
+        auth: appClient ? "app" : "token",
+      }
     : { configured: false },
   review: {
-    configured: Boolean(reviewSettings?.token),
+    configured: Boolean(reviewSettings?.token || appClient),
     mapping: true,
     scenario: reviewScenario,
   },
