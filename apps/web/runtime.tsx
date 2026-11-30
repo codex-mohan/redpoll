@@ -19,6 +19,7 @@ type RuntimeConfig = {
   github: { repo?: string; mode?: string; configured: boolean };
   retention: number;
   chat: boolean;
+  chatModel: string | null;
   dataDir: string | null;
   hosted: boolean;
 };

@@ -92,7 +92,8 @@ const runtimeConfig = {
     ? { repo: settings.repo, mode: settings.mode, configured: true }
     : { configured: false },
   retention: 48,
-  chat: chatEnabled,
+  chat: chatEnabled && chatModels.length > 0,
+  chatModel: chatModels[0]?.id ?? null,
   dataDir: publicOrigin ? null : data,
   hosted: Boolean(publicOrigin),
 };
