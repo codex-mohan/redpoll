@@ -8,9 +8,10 @@ export type DeliveryResult =
 export function githubConfig(
   env: NodeJS.ProcessEnv,
 ): { repo: string; token: string; mode: "manual" | "auto" } | undefined {
-  const repo = env.REDPOLL_GITHUB_REPO?.trim();
-  const mode = env.REDPOLL_GITHUB_MODE ?? "manual";
-  const token = env.REDPOLL_GITHUB_TOKEN?.trim();
+  // Blank values are common in .env and compose files; treat them as unset.
+  const repo = env.REDPOLL_GITHUB_REPO?.trim() || undefined;
+  const mode = env.REDPOLL_GITHUB_MODE?.trim() || "manual";
+  const token = env.REDPOLL_GITHUB_TOKEN?.trim() || undefined;
   if (mode !== "manual" && mode !== "auto")
     throw new Error("GitHub mode must be manual or auto.");
   if (!repo && !token && mode === "manual") return;

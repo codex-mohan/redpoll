@@ -93,6 +93,15 @@ export function configuredModels(env: NodeJS.ProcessEnv): ModelId[] {
   return modelRoutes(env).map(({ id }) => id as ModelId);
 }
 
+/** Resolved language models, in route order, for callers that build their own agent. */
+export function resolveModels(
+  env: NodeJS.ProcessEnv,
+): Array<{ id: string; model: AgentModel }> {
+  const routes = modelRoutes(env);
+  const models = languageModels(env, routes);
+  return routes.map((route, index) => ({ id: route.id, model: models[index] }));
+}
+
 function languageModels(env: NodeJS.ProcessEnv, routes: ModelRoute[]) {
   const compatible = routes.some(({ kind }) => kind === "compatible")
     ? compatibleSettings(env)

@@ -157,3 +157,15 @@ test("automatic delivery runs only after a verified break and saves its receipt"
     db.close();
   }
 });
+
+test("blank environment values are treated as unset", () => {
+  assert.equal(
+    githubConfig({
+      REDPOLL_GITHUB_REPO: "",
+      REDPOLL_GITHUB_TOKEN: "",
+      REDPOLL_GITHUB_MODE: "",
+    }),
+    undefined,
+  );
+  assert.equal(githubConfig({ REDPOLL_GITHUB_MODE: "  " }), undefined);
+});
