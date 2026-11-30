@@ -13,7 +13,12 @@ import {
   createGitHubDelivery,
   githubConfig,
 } from "../../packages/github/delivery.ts";
-import { createRankers, modelRoutes } from "../../packages/planner/mastra.ts";
+import { createChatResponder } from "../../packages/planner/chat.ts";
+import {
+  createRankers,
+  modelRoutes,
+  resolveModels,
+} from "../../packages/planner/mastra.ts";
 import { createPlanner, plannerConfig } from "../../packages/planner/plan.ts";
 import { issueReceipt } from "../web/receipt.ts";
 import { demoOrigin, demoSessions } from "./demo-session.ts";
@@ -61,6 +66,28 @@ const rankers = routes.length ? createRankers(process.env) : [];
 const planner = createPlanner(compatible, fetch, rankers);
 const probePlanner = createPlanner(undefined, fetch, rankers);
 let probing = false;
+const chatEnabled = process.env.REDPOLL_CHAT?.trim().toLowerCase() !== "off";
+// The analyst tolerates latency, so it may run a different (cheaper) route than
+// the planner, which has a hard deadline.
+const chatRoute = process.env.REDPOLL_CHAT_MODELS?.trim();
+const chatModels = chatEnabled
+  ? chatRoute
+    ? resolveModels({ ...process.env, REDPOLL_MODELS: chatRoute })
+    : resolveModels(process.env)
+  : [];
+const respond = createChatResponder(chatModels, {
+  tools: process.env.REDPOLL_TOOLS?.trim().toLowerCase() !== "off",
+});
+const chatBudget = new Map<string, number>();
+const CHAT_PER_RUN = 10;
+const CHAT_PER_SESSION = 30;
+function spendChat(key: string, limit: number): boolean {
+  const used = chatBudget.get(key) ?? 0;
+  if (used >= limit) return false;
+  chatBudget.set(key, used + 1);
+  if (chatBudget.size > 2000) chatBudget.clear();
+  return true;
+}
 const schedule = publicOrigin ? undefined : cronSchedule(process.env);
 const runtimeConfig = {
   mode: routes.length ? "mastra" : compatible ? "compatible" : "offline",
@@ -74,6 +101,7 @@ const runtimeConfig = {
     ? { repo: settings.repo, mode: settings.mode, configured: true }
     : { configured: false },
   retention: 48,
+  chat: chatEnabled,
   dataDir: publicOrigin ? null : data,
   hosted: Boolean(publicOrigin),
 };
@@ -296,9 +324,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (req.method === "POST") {
     const stopPath = /^\/api\/runs\/([a-f\d-]+)\/stop$/.exec(path);
     const publishPath = /^\/api\/runs\/([a-f\d-]+)\/publish$/.exec(path);
+    const askPath = /^\/api\/runs\/([a-f\d-]+)\/ask$/.exec(path);
     const probePath = path === "/api/planner/probe";
     if (
       probePath ||
+      askPath ||
       path === "/api/provider/release" ||
       stopPath ||
       publishPath
@@ -310,6 +340,59 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         json(res, 400, {
           error: error instanceof Error ? error.message : "Invalid request.",
         });
+        return;
+      }
+      if (askPath) {
+        if (!canRead(askPath[1])) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        const run = replay.get(askPath[1]);
+        if (!run) {
+          json(res, 404, { error: "Run not found." });
+          return;
+        }
+        if (run.status === "Running" || run.publishing) {
+          json(res, 409, {
+            error: "Wait for the verdict before asking about this run.",
+          });
+          return;
+        }
+        if (!chatEnabled) {
+          json(res, 503, { error: "Chat is disabled on this runtime." });
+          return;
+        }
+        const raw = (input as { question?: unknown } | null)?.question;
+        const question = typeof raw === "string" ? raw.trim() : "";
+        if (question.length < 3 || question.length > 300) {
+          json(res, 400, {
+            error: "Ask a question between 3 and 300 characters.",
+          });
+          return;
+        }
+        const sessionKey = session ?? "local";
+        if (
+          !spendChat(`run:${sessionKey}:${run.id}`, CHAT_PER_RUN) ||
+          !spendChat(`session:${sessionKey}`, CHAT_PER_SESSION)
+        ) {
+          json(res, 429, {
+            error: "Question limit reached for this run. Start a new replay.",
+          });
+          return;
+        }
+        try {
+          const answer = await respond(
+            run,
+            question,
+            AbortSignal.timeout(25_000),
+          );
+          json(res, 200, answer);
+        } catch (error) {
+          json(res, 502, {
+            error:
+              error instanceof Error ? error.message : "The analyst failed.",
+          });
+        }
         return;
       }
       if (probePath) {

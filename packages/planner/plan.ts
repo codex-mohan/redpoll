@@ -186,7 +186,7 @@ export function createPlanner(
         cached: true,
       };
 
-    const budget = AbortSignal.timeout(9000);
+    const budget = AbortSignal.timeout(18_000);
     const attemptedModels: string[] = [];
     let reason = "Model request failed.";
     let usage: Usage | undefined;
@@ -198,7 +198,7 @@ export function createPlanner(
       const deadline = AbortSignal.any([
         signal,
         budget,
-        AbortSignal.timeout(4000),
+        AbortSignal.timeout(8000),
       ]);
       try {
         const response = await ranker.rank(context, deadline);

@@ -61,6 +61,18 @@ The base URL must be HTTPS, or HTTP on a loopback host. It cannot carry credenti
 
 With no configuration the local fixture and the profile CLI use deterministic ranking. The legacy single-endpoint `REDPOLL_MODEL`, `REDPOLL_MODEL_URL` and optional `REDPOLL_MODEL_TOKEN` variables still work; set one format per runtime. Hosted fixture mode always uses deterministic ranking and refuses credentials.
 
+## Run analyst
+
+The console can answer questions about a single stored run. It is a separate,
+optional surface from the planner:
+
+- `REDPOLL_CHAT_MODELS` may name a different, cheaper route than `REDPOLL_MODELS`, because chat tolerates latency while the planner has a deadline. Example: planner `openrouter/anthropic/claude-haiku-5.5`, analyst `openrouter/deepseek/deepseek-v4.1-flash-1017`.
+- `REDPOLL_CHAT=off` disables the endpoint entirely.
+- The model gets a ~2 KB digest plus eight read-only tools scoped to that run: `run_summary`, `field_changes`, `list_checks`, `check_detail`, `payload_field`, `plan_detail`, `search_events`, `issue_draft`. No tool reaches the network, the filesystem, another run, or a repository.
+- The tools it called are returned with the answer and shown as "Based on" chips, so a reader can check the claim instead of trusting it.
+- Without a model the endpoint still answers, from recorded facts only, labelled `recorded summary`.
+- Limits: 10 questions per run, 30 per session, 300-character questions, 25 s deadline. Threads live in `sessionStorage`; nothing is persisted server-side.
+
 ## Prove the wiring
 
 `POST /api/planner/probe` runs the configured route against a fixed change set and returns the outcome without starting a replay. The dashboard exposes the same call as **Test model route**.

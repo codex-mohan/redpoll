@@ -24,6 +24,8 @@ export default async function setup(config: FullConfig) {
       REDPOLL_SCHEDULE_CRON: "",
       REDPOLL_SCHEDULE_SCENARIO: "",
       REDPOLL_TOOLS: "",
+      REDPOLL_CHAT: "",
+      REDPOLL_CHAT_MODELS: "",
     },
     stdio: ["ignore", "pipe", "inherit"],
     windowsHide: true,

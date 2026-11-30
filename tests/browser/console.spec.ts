@@ -121,6 +121,43 @@ test("model route probe reports the deterministic fallback without credentials",
   await expect(page.locator("#planner-mode")).toHaveText(/local ranking/);
 });
 
+test("the run analyst answers from the recorded evidence", async ({ page }) => {
+  await page.goto("/");
+  await run(page, "removed");
+  await expect(page.locator("#verdict")).toHaveText("Break verified");
+  await openTab(page, "Runs");
+
+  const suggestions = page.locator(".chat-suggestions button");
+  await expect(suggestions).toHaveCount(3);
+  await suggestions.first().click();
+
+  const answer = page.locator(".chat-message.analyst").last();
+  await expect(answer).toBeVisible({ timeout: 20000 });
+  await expect(answer).toContainText("legacy", { timeout: 20000 });
+  await expect(answer.locator(".chat-meta")).toContainText("recorded summary");
+  await expect(page.locator(".chat-cites button")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("the analyst refuses to answer a run that is still executing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const started = await page.request.post("/api/provider/release", {
+    data: { scenario: "delayed" },
+  });
+  const run = await started.json();
+  const asked = await page.request.post(`/api/runs/${run.id}/ask`, {
+    data: { question: "Why did it fail?" },
+  });
+  expect(asked.status()).toBe(409);
+  expect(await asked.json()).toMatchObject({ error: /Wait for the verdict/ });
+});
+
 test("tabs separate the views, follow keyboard and persist preferences", async ({
   page,
 }) => {

@@ -1,8 +1,11 @@
+import { MotionConfig } from "framer-motion";
 import { renderOverview } from "./analytics.tsx";
+import { ChatPanel } from "./chat.tsx";
 import { enhanceSelects, refreshSelects } from "./dropdown.ts";
 import { renderInsights } from "./insights.tsx";
 import { elapsed, tone } from "./metrics.ts";
-import { loadPreferences, savePreferences } from "./prefs.ts";
+import { mount } from "./mount.ts";
+import { loadPreferences, motionMode, savePreferences } from "./prefs.ts";
 import type { Names, Run } from "./types.ts";
 
 type TabName = "overview" | "runs" | "insights" | "settings";
@@ -15,6 +18,7 @@ type RuntimeConfig = {
   tools: boolean;
   github: { repo?: string; mode?: string; configured: boolean };
   retention: number;
+  chat: boolean;
   dataDir: string | null;
   hosted: boolean;
 };
@@ -614,6 +618,21 @@ function paint(): void {
   if (activeTab === "overview")
     renderOverview(history, selected, scenarios, openRun, locked());
   if (activeTab === "insights") renderInsights(history, scenarios);
+  if (activeTab === "runs") {
+    const chat = byId("chat");
+    chat.hidden = !selected;
+    if (selected)
+      mount(
+        "chat",
+        <MotionConfig reducedMotion={motionMode()}>
+          <ChatPanel
+            key={selected.id}
+            chatEnabled={config?.chat ?? false}
+            run={selected}
+          />
+        </MotionConfig>,
+      );
+  }
 }
 
 function update(run: Run): void {

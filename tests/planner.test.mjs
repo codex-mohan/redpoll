@@ -82,7 +82,7 @@ test("out-of-scope actions, duplicates, omissions and bad JSON fall back", async
 
 test("deadline gets deterministic fallback while a user stop aborts planning", async () => {
   const plan = createPlanner(settings, async (_url, init) => {
-    const hold = setTimeout(() => {}, 3100);
+    const hold = setTimeout(() => {}, 8300);
     try {
       if (!init.signal.aborted) await once(init.signal, "abort");
       init.signal.throwIfAborted();
