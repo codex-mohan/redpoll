@@ -12,6 +12,7 @@ export function credentialConflict(env: NodeJS.ProcessEnv, hosted: boolean) {
     "REDPOLL_GITHUB_TOKEN",
     "REDPOLL_GITHUB_REPO",
     "REDPOLL_REVIEW_TOKEN",
+    "REDPOLL_WEBHOOK_SECRET",
     "REDPOLL_APP_ID",
     "REDPOLL_APP_PRIVATE_KEY",
     "REDPOLL_APP_PRIVATE_KEY_PATH",

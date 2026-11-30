@@ -1,0 +1,11 @@
+{
+  "name": "shipment migration check",
+  "operation": "/shipments/{id}",
+  "checks": [
+    {
+      "name": "corrected shipment reader",
+      "fields": ["status"],
+      "equals": "in_transit"
+    }
+  ]
+}

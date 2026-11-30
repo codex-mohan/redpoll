@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createReplay } from "../apps/runtime/replay.ts";
 import { cronSchedule, replayWorkflow } from "../apps/runtime/workflow.ts";
+import { createWorkflowControl } from "../apps/runtime/workflow-control.ts";
 import { createProvider } from "../fixtures/provider.ts";
 
 test("schedule configuration is validated at startup", () => {
@@ -69,4 +70,27 @@ test("the Mastra workflow runs a replay through the same engine", async () => {
     await closed;
     db.close();
   }
+});
+
+test("workflow pause persists and blocks a scheduled replay, while Stop aborts active work", async () => {
+  const db = new DatabaseSync(":memory:");
+  const control = createWorkflowControl(db);
+  const active = control.signal();
+  assert.deepEqual(control.set("pause"), { paused: true });
+  assert.equal(active.aborted, false);
+  assert.equal(createWorkflowControl(db).paused(), true);
+  const replay = {
+    start: () => assert.fail("A paused workflow started a replay"),
+  };
+  const workflow = replayWorkflow(replay, undefined, control.paused);
+  const run = await (await workflow.createRun()).start({
+    inputData: { scenario: "removed", origin: "schedule" },
+  });
+  assert.equal(run.status, "success");
+  assert.deepEqual(run.result, { status: "Paused" });
+  assert.deepEqual(control.set("stop"), { paused: true });
+  assert.equal(active.aborted, true);
+  assert.deepEqual(control.set("resume"), { paused: false });
+  assert.equal(control.signal().aborted, false);
+  db.close();
 });

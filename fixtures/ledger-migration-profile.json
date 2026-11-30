@@ -1,0 +1,11 @@
+{
+  "name": "ledger migration check",
+  "operation": "/ledger/accounts/{id}",
+  "checks": [
+    {
+      "name": "corrected ledger reader",
+      "fields": ["available_cents"],
+      "equals": 1550
+    }
+  ]
+}

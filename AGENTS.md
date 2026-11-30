@@ -51,6 +51,9 @@ The console is a dense, evidence-first dashboard, not a landing page.
 
 - Visual language: near-black canvas, square edges, hairline rules, discrete hatching, monospace numerals, ASCII only as an accent.
 - Charts follow Bklit UI: one accent per state, fine grid, real run data, no decorative series. Circle and grid primitives are vendored under `apps/web/vendor/bklit/`; new primitives belong in `apps/web/charts.jsx` and must keep the same restraint. Do not add another chart library.
+- A run carries `origin` (`sandbox` or `review`) and, for a watched repository, `repo`. Run colours encode that identity — which repository, or which sandbox provider — never verdict state; the winner is the duration chart's markers plus its named legend and the watched list, which share one palette derived from the same run set. Verdicts stay in text and in the `tone-*` tokens.
+- A replay finishes in tens of milliseconds, so the console walks the recorded event sequence in `runtime.tsx` (`cursor`, `view()`, `revealed()` in `metrics.ts`) and every panel renders that projection: no verdict from a later stage appears early, stage offsets are the recorded ones, and the pill reads `Replaying` until the walk ends. The step is the `pref-pace` setting (`fast` 300 ms, `normal` 600 ms, `slow` 1200 ms, `step` 2500 ms, `instant`), stored per browser and applied to a walk already in progress. Never add sleeps to the engine; reduced motion or `instant` renders the final state at once.
+- Charts are interactive: every plotted point or bar is a real focusable control that opens the matching evidence. A plotted replay point also opens its own hover card (`charts.tsx` + `.trend-tip`) carrying repository, scenario, verdict, duration, timestamp and the field delta. Never put a `title` attribute on a chart point — that produces the browser's own tooltip instead.
 - Motion is Framer Motion with `MotionConfig reducedMotion="user"`. Every animation must have a reduced-motion path. Motion communicates state changes, entry and progress; it is not decoration.
 - Charts are interactive: every plotted point or bar is a real focusable control that opens the matching evidence. Chart labels must be readable by assistive technology.
 - The dashboard must stay readable at 390 px width with no horizontal overflow.
@@ -79,6 +82,12 @@ a GitHub App (`REDPOLL_APP_ID` + `REDPOLL_APP_PRIVATE_KEY_PATH`, installation
 token minted per request) or `REDPOLL_REVIEW_TOKEN` (falls back to
 `REDPOLL_GITHUB_TOKEN`); `dry` maps without credentials.
 Hosted mode refuses review credentials like every other credential.
+
+A review replay is a product event, so `apps/runtime/server.ts` records its report with
+`replay.attach` as a run with `origin: "review"` and `repo` set. That is what lets the
+ledger and the charts attribute a verdict to the repository that declared the checks;
+without it, watching several repositories changed no chart. The console picks these up on
+its bounded `/api/runs` refresh rather than only after a reload.
 
 ## Code graph
 

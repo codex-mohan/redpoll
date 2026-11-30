@@ -1,9 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { operation } from "../../fixtures/provider.ts";
+import {
+  type CorrectedConsumer,
+  type OperationDefinition,
+  type OperationKey,
+  operationFor,
+  type ProviderId,
+} from "../../fixtures/catalog.ts";
+import {
+  createProviderResolver,
+  type ProviderResolver,
+} from "../../fixtures/resolver.ts";
 import type { Scenario } from "../../fixtures/scenarios.ts";
-import { probes, type Shipment } from "../../fixtures/shipment-probes.ts";
+import { verifyCorrection } from "../../packages/contracts/correction.ts";
 import {
   fieldDelta,
   readJsonObject,
@@ -23,59 +33,170 @@ type Status =
   | "Stopped"
   | "Inconclusive";
 type Result = {
-  payload: Shipment;
+  payload?: Record<string, unknown>;
   actual: unknown;
   passed: boolean;
   ms?: number;
+  payloadRef?: string;
+  at?: string;
 };
 type ProbeResult = {
   id: string;
   name: string;
   source: string;
+  /** The value the check requires, so the console never hard-codes it. */
+  expected?: unknown;
   before?: Result;
   after?: Result;
 };
 type Receipt = { id: string; title: string; draft: string; reused: boolean };
 type ReplayStage = "compare" | "plan" | "before" | "after" | "verdict";
+
+export type CorrectionEvidence = {
+  field: string;
+  expected: unknown;
+  actual: unknown;
+  passed: boolean;
+  payloadRef?: string;
+  at?: string;
+};
+
+export type FixEvidence = {
+  status: "Fix verified" | "Fix inconclusive";
+  reason: string;
+  consumer: {
+    id: string;
+    name: string;
+    expression: string;
+    source: string;
+    revision: string;
+    link: string;
+  };
+  expected: unknown;
+  previous?: CorrectionEvidence;
+  brokenCurrent?: CorrectionEvidence;
+  fixedCurrent?: CorrectionEvidence;
+  payloads?: {
+    previous?: { ref: string; version: string; link: string };
+    current?: { ref: string; version: string; link: string };
+  };
+  verifiedAt?: string;
+};
+
 export type Run = {
   id: string;
+  /** Whether the replay came from the fixture console or from a watched repository. */
+  origin: "sandbox" | "review";
+  /** `owner/name` for a replay of a watched repository's declared checks. */
+  repo?: string;
+  trigger?: { delivery: string; repo: string; event: "release" | "push" };
   scenario: Scenario;
+  provider: ProviderId;
+  operationKey: OperationKey;
+  operation: string;
   revision: string;
+  fixRevision: string;
   status: Status;
   events: { at: string; message: string; stage?: ReplayStage }[];
   probes: ProbeResult[];
   changes?: { removed: string[]; added: string[] };
+  /** The declared profile that produced a repository replay's checks. */
+  profile?: string;
+  specs?: {
+    previous: {
+      hash: string;
+      source: string;
+      snapshot?: string;
+      fetchedAt: string;
+    };
+    current: {
+      hash: string;
+      source: string;
+      snapshot?: string;
+      fetchedAt: string;
+    };
+  };
+  fix?: FixEvidence;
   plan?: Plan;
   issue?: Receipt;
   delivery?: DeliveryResult;
   publishing?: boolean;
 };
 
-const source = readFileSync(
-  new URL("../../fixtures/shipment-probes.ts", import.meta.url),
-  "utf8",
-);
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-const revision = digest(source);
-const expected = "in_transit";
-const probeFields = {
-  legacy: ["state"],
-  compatible: ["status", "state"],
-} as const;
-const catalog = probes.map(({ id }) => ({ id, reads: probeFields[id] }));
+
+type OperationContext = {
+  definition: OperationDefinition;
+  source: string;
+  revision: string;
+  correctedSource: string;
+  fixRevision: string;
+  consumerCatalog: Array<{ id: string; reads: readonly string[] }>;
+};
+
+const contexts = new Map<OperationKey, OperationContext>();
+for (const key of ["shipment", "ledger"] as const) {
+  const definition = operationFor(key);
+  const source = readFileSync(definition.source, "utf8");
+  const correctedSource = readFileSync(definition.correctedSource, "utf8");
+  contexts.set(key, {
+    definition,
+    source,
+    revision: digest(source),
+    correctedSource,
+    fixRevision: digest(correctedSource),
+    consumerCatalog: definition.probes.map(({ id }) => ({
+      id,
+      reads: definition.probeFields[id] ?? [],
+    })),
+  });
+}
+
+function contextFor(key: OperationKey): OperationContext {
+  const context = contexts.get(key);
+  if (!context) throw new Error(`No consumer context for ${key}.`);
+  return context;
+}
+
+function lineOf(source: string, expression: string): number {
+  return (
+    source
+      .split(/\r?\n/)
+      .findIndex((line) => line.includes(`=> ${expression},`)) + 1
+  );
+}
+
+function payloadRef(payload: Record<string, unknown>): string {
+  return digest(JSON.stringify(payload)).slice(0, 16);
+}
 
 export function createReplay(
   db: DatabaseSync,
-  provider: string,
+  provider: string | { resolver: ProviderResolver },
   github?: {
     adapter: ReturnType<typeof createGitHubDelivery>;
     mode: "manual" | "auto";
   },
   plan = createPlanner(),
+  corrections: Partial<Record<OperationKey, CorrectedConsumer>> = {},
 ) {
+  const correctedFor = (key: OperationKey): CorrectedConsumer =>
+    corrections[key] ?? contextFor(key).definition.corrected;
+  const resolver =
+    typeof provider === "string"
+      ? createProviderResolver({
+          bases: { shipment: provider, ledger: provider },
+        })
+      : provider.resolver;
   db.exec(`
     CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE UNIQUE INDEX IF NOT EXISTS run_webhook_delivery
+      ON runs (json_extract(data, '$.trigger.delivery'))
+      WHERE json_extract(data, '$.trigger.delivery') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS run_repository ON runs (
+      coalesce(json_extract(data, '$.repo'), json_extract(data, '$.trigger.repo'))
+    );
     CREATE TABLE IF NOT EXISTS issues (
       id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, title TEXT NOT NULL, draft TEXT NOT NULL
     );
@@ -245,6 +366,7 @@ export function createReplay(
     }
   };
   const active = new Map<string, AbortController>();
+  const capacityListeners = new Set<() => void>();
   const subscribers = new Map<string, Set<(run: Run) => void>>();
   const persist = db.prepare(
     "INSERT INTO runs (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
@@ -253,11 +375,31 @@ export function createReplay(
     const row = db.prepare("SELECT data FROM runs WHERE id = ?").get(id);
     return row ? (JSON.parse(String(row.data)) as Run) : undefined;
   };
-  const list = () =>
-    db
-      .prepare("SELECT data FROM runs ORDER BY rowid DESC LIMIT 48")
-      .all()
-      .map((row) => JSON.parse(String(row.data)) as Run);
+  const byDelivery = db.prepare(
+    "SELECT data FROM runs WHERE json_extract(data, '$.trigger.delivery') = ?",
+  );
+  const recoverable = db.prepare(`
+    SELECT data FROM runs
+    WHERE json_extract(data, '$.status') = 'Running'
+      AND json_extract(data, '$.trigger.delivery') IS NOT NULL
+    ORDER BY rowid
+  `);
+  function fromDelivery(delivery: string) {
+    const row = byDelivery.get(delivery);
+    return row ? (JSON.parse(String(row.data)) as Run) : undefined;
+  }
+  const latest = db.prepare(
+    "SELECT data FROM runs ORDER BY rowid DESC LIMIT 48",
+  );
+  const latestForRepo = db.prepare(`
+    SELECT data FROM runs
+    WHERE coalesce(json_extract(data, '$.repo'), json_extract(data, '$.trigger.repo')) = ?
+    ORDER BY rowid DESC LIMIT 48
+  `);
+  const list = (repo?: string) =>
+    (repo ? latestForRepo.all(repo) : latest.all()).map(
+      (row) => JSON.parse(String(row.data)) as Run,
+    );
   const issue = (id: string) =>
     db.prepare("SELECT id, title, draft FROM issues WHERE id = ?").get(id);
 
@@ -296,6 +438,7 @@ export function createReplay(
     .all();
   for (const row of abandoned) {
     const run = JSON.parse(String(row.data)) as Run;
+    if (run.status === "Running" && run.trigger) continue;
     if (run.status === "Running") run.status = "Inconclusive";
     run.publishing = false;
     record(
@@ -304,17 +447,67 @@ export function createReplay(
     );
   }
 
+  function pendingFix(run: Run, reason: string): FixEvidence {
+    const context = contextFor(run.operationKey);
+    const corrected = correctedFor(run.operationKey);
+    const line = lineOf(context.correctedSource, corrected.expression);
+    return {
+      status: "Fix inconclusive",
+      reason,
+      consumer: {
+        id: corrected.id,
+        name: corrected.name,
+        expression: corrected.expression,
+        source: `fixtures/corrected-consumers.ts:${line} · ${corrected.expression}`,
+        revision: context.fixRevision,
+        link: "/source/corrected-consumers.ts",
+      },
+      expected: corrected.expected,
+    };
+  }
+
   async function replay(run: Run, signal: AbortSignal, demoSession?: string) {
+    const context = contextFor(run.operationKey);
+    const definition = context.definition;
     try {
-      const previous = `${provider}/${run.scenario === "baseline" ? "unstable" : "previous"}`;
-      const current = `${provider}/${run.scenario}`;
+      const resolved = resolver.resolve(
+        run.provider,
+        run.scenario,
+        run.operationKey,
+      );
       const [oldSpec, newSpec] = await Promise.all([
-        readJsonObject(`${previous}/openapi.json`, signal),
-        readJsonObject(`${current}/openapi.json`, signal),
+        resolver.readSpec(
+          run.provider,
+          "previous",
+          run.scenario,
+          signal,
+          run.operationKey,
+        ),
+        resolver.readSpec(
+          run.provider,
+          "current",
+          run.scenario,
+          signal,
+          run.operationKey,
+        ),
       ]);
+      run.specs = {
+        previous: {
+          hash: oldSpec.hash,
+          source: oldSpec.source,
+          snapshot: oldSpec.snapshot,
+          fetchedAt: oldSpec.fetchedAt,
+        },
+        current: {
+          hash: newSpec.hash,
+          source: newSpec.source,
+          snapshot: newSpec.snapshot,
+          fetchedAt: newSpec.fetchedAt,
+        },
+      };
       run.changes = fieldDelta(
-        responseFields(oldSpec, operation),
-        responseFields(newSpec, operation),
+        responseFields(oldSpec.spec, definition.operation),
+        responseFields(newSpec.spec, definition.operation),
       );
       signal.throwIfAborted();
       record(
@@ -322,8 +515,8 @@ export function createReplay(
         `Compared provider OpenAPI snapshots. Removed: ${run.changes.removed.join(", ") || "none"}. Added: ${run.changes.added.join(", ") || "none"}.`,
         "compare",
       );
-      record(run, "Planning checks for GET /shipments/{id}.");
-      run.plan = await plan(run.changes, catalog, signal);
+      record(run, `Planning checks for GET ${definition.operation}.`);
+      run.plan = await plan(run.changes, context.consumerCatalog, signal);
       signal.throwIfAborted();
       record(
         run,
@@ -343,23 +536,28 @@ export function createReplay(
         );
       }
 
-      for (const [side, url] of [
-        ["before", previous],
-        ["after", current],
+      for (const [side, target] of [
+        ["before", resolved.previous],
+        ["after", resolved.current],
       ] as const) {
         const started = performance.now();
-        const payload = await readJsonObject(`${url}/shipments/demo`, signal);
+        const payload = await readJsonObject(target.payload, signal);
         const ms = Math.round(performance.now() - started);
+        const at = new Date().toISOString();
+        const ref = payloadRef(payload);
         signal.throwIfAborted();
         for (const id of run.plan.order) {
-          const index = probes.findIndex((entry) => entry.id === id);
-          const probe = probes[index];
+          const index = definition.probes.findIndex((entry) => entry.id === id);
+          if (index < 0) continue;
+          const probe = definition.probes[index];
           const actual = probe.read(payload);
           run.probes[index][side] = {
             payload,
             actual: actual ?? null,
-            passed: actual === expected,
+            passed: actual === definition.expected,
             ms,
+            payloadRef: ref,
+            at,
           };
         }
         record(
@@ -370,37 +568,156 @@ export function createReplay(
       }
 
       const legacy = run.probes[0];
+      const corrected = correctedFor(run.operationKey);
+      const previousPayload = legacy.before?.payload;
+      const currentPayload = legacy.after?.payload;
+      const side = (
+        payload: Record<string, unknown>,
+        result: Result | undefined,
+      ): CorrectionEvidence => ({
+        field: corrected.field,
+        expected: corrected.expected,
+        actual: corrected.read(payload) ?? null,
+        passed: corrected.read(payload) === corrected.expected,
+        payloadRef: result?.payloadRef,
+        at: result?.at,
+      });
+      if (previousPayload && currentPayload) {
+        const previous: CorrectionEvidence = {
+          field: definition.removedField,
+          expected: definition.expected,
+          actual: legacy.before?.actual ?? null,
+          passed: Boolean(legacy.before?.passed),
+          payloadRef: legacy.before?.payloadRef,
+          at: legacy.before?.at,
+        };
+        const brokenCurrent: CorrectionEvidence = {
+          field: definition.removedField,
+          expected: definition.expected,
+          actual: legacy.after?.actual ?? null,
+          passed: Boolean(legacy.after?.passed),
+          payloadRef: legacy.after?.payloadRef,
+          at: legacy.after?.at,
+        };
+        const fixedCurrent = side(currentPayload, legacy.after);
+        const verdict = verifyCorrection({
+          legacy: {
+            field: definition.removedField,
+            expected: definition.expected,
+            before: {
+              payload: previousPayload,
+              actual: legacy.before?.actual,
+              passed: Boolean(legacy.before?.passed),
+            },
+            after: {
+              payload: currentPayload,
+              actual: legacy.after?.actual,
+              passed: Boolean(legacy.after?.passed),
+            },
+          },
+          corrected: {
+            field: corrected.field,
+            expected: corrected.expected,
+            before: {
+              payload: previousPayload,
+              actual: corrected.read(previousPayload) ?? null,
+              passed: corrected.read(previousPayload) === corrected.expected,
+            },
+            after: {
+              payload: currentPayload,
+              actual: corrected.read(currentPayload) ?? null,
+              passed: corrected.read(currentPayload) === corrected.expected,
+            },
+          },
+          changes: run.changes ?? { removed: [], added: [] },
+        });
+        const resolvedPrevious = resolver.resolve(
+          run.provider,
+          run.scenario,
+          run.operationKey,
+        );
+        run.fix = {
+          ...pendingFix(run, verdict.reason),
+          status: verdict.status,
+          reason: verdict.reason,
+          previous,
+          brokenCurrent,
+          fixedCurrent,
+          payloads: {
+            previous: {
+              ref: payloadRef(previousPayload),
+              version: run.scenario === "baseline" ? "unstable" : "previous",
+              link: resolvedPrevious.previous.payload,
+            },
+            current: {
+              ref: payloadRef(currentPayload),
+              version: run.scenario,
+              link: resolvedPrevious.current.payload,
+            },
+          },
+          ...(verdict.status === "Fix verified"
+            ? { verifiedAt: verdict.verifiedAt }
+            : {}),
+        };
+        record(run, `${run.fix.status}: ${run.fix.reason}`);
+      } else {
+        run.fix = pendingFix(
+          run,
+          "The current or previous payload was unavailable, so the correction is inconclusive.",
+        );
+      }
+
+      const afterPayload = legacy.after?.payload;
       const confirmed =
         legacy.before?.passed &&
         legacy.after?.passed === false &&
         legacy.after.actual === null &&
-        run.changes.removed.includes("state") &&
-        !Object.hasOwn(legacy.after.payload, "state");
+        run.changes.removed.includes(definition.removedField) &&
+        afterPayload !== undefined &&
+        !Object.hasOwn(afterPayload, definition.removedField);
       signal.throwIfAborted();
       if (confirmed) {
-        const identity = [operation, run.changes, legacy.id, revision];
+        const identity = [
+          run.provider,
+          definition.operation,
+          run.changes,
+          legacy.id,
+          context.revision,
+        ];
         if (demoSession) identity.push(demoSession);
         const hash = digest(JSON.stringify(identity));
         const fingerprint = demoSession ? `demo:${hash}` : hash;
         const id = hash.slice(0, 16);
-        const title = "Restore shipment state after provider change";
+        const fixLines =
+          run.fix?.status === "Fix verified"
+            ? [
+                `Fix verified: corrected consumer reads ${corrected.field} and passes against the identical current payload.`,
+                `Corrected source: fixtures/corrected-consumers.ts (revision ${context.fixRevision.slice(0, 12)}), payload ${run.fix.payloads?.current?.ref ?? "unknown"}.`,
+              ]
+            : [];
         const draft = redact(
           [
-            title,
-            "GET /shipments/{id}",
+            definition.issueTitle,
+            `GET ${definition.operation}`,
             legacy.source,
-            `Consumer revision: ${revision}`,
+            `Consumer revision: ${context.revision}`,
             `Previous API: PASS, ${sanitizeEvidence(legacy.before?.payload)}`,
-            `Current API: FAIL, expected ${expected}, ${sanitizeEvidence(legacy.after?.payload)}`,
-            "Suggested migration: use status with state as a compatibility fallback.",
+            `Current API: FAIL, expected ${definition.expected}, ${sanitizeEvidence(legacy.after?.payload)}`,
+            ...fixLines,
+            `Suggested migration: ${definition.migration}.`,
           ].join("\n"),
         );
         db.exec("BEGIN IMMEDIATE");
         try {
           const result = db
             .prepare("INSERT OR IGNORE INTO issues VALUES (?, ?, ?, ?)")
-            .run(id, fingerprint, title, draft);
-          run.issue = { id, title, draft, reused: result.changes === 0 };
+            .run(id, fingerprint, definition.issueTitle, draft);
+          run.issue = {
+            id,
+            title: definition.issueTitle,
+            draft,
+            reused: result.changes === 0,
+          };
           run.status = "Break verified";
           run.publishing = github?.mode === "auto";
           persist.run(run.id, JSON.stringify(run));
@@ -448,22 +765,46 @@ export function createReplay(
       }
     } catch (error) {
       run.status = signal.aborted ? "Stopped" : "Inconclusive";
-      record(
-        run,
-        signal.aborted
-          ? "Run cancelled before issue creation."
-          : error instanceof Error
-            ? error.message
-            : "Replay failed.",
-      );
+      const message = signal.aborted
+        ? "Run cancelled before issue creation."
+        : error instanceof Error
+          ? error.message
+          : "Replay failed.";
+      run.fix ??= pendingFix(run, message);
+      record(run, message);
     } finally {
       active.delete(run.id);
+      for (const notify of capacityListeners) notify();
     }
+  }
+
+  function launch(run: Run, message: string, demoSession?: string) {
+    const controller = new AbortController();
+    record(run, message);
+    active.set(run.id, controller);
+    void replay(run, controller.signal, demoSession);
+    return run;
+  }
+
+  function stop(run: Run | undefined): boolean {
+    if (run?.status !== "Running") return false;
+    const controller = active.get(run.id);
+    if (controller) controller.abort();
+    else if (run.trigger) {
+      run.status = "Stopped";
+      record(run, "Interrupted webhook replay cancelled before recovery.");
+    } else return false;
+    return true;
   }
 
   return {
     get,
     list,
+    fromDelivery,
+    onCapacity(notify: () => void) {
+      capacityListeners.add(notify);
+      return () => capacityListeners.delete(notify);
+    },
     issue,
     conversations(runId: string) {
       return conversationList.all(runId) as Array<
@@ -496,34 +837,102 @@ export function createReplay(
       return github.adapter.draft(run.issue);
     },
     publish,
-    start(scenario: Scenario, demoSession?: string, origin = "event") {
-      if (active.size >= 4) return;
-      const run: Run = {
-        id: randomUUID(),
-        scenario,
-        revision,
-        status: "Running",
-        events: [],
-        probes: probes.map(({ id, name, expression }) => ({
-          id,
-          name,
-          source: `fixtures/shipment-probes.ts:${source.split(/\r?\n/).findIndex((line) => line.includes(`=> ${expression},`)) + 1} · ${expression}`,
-        })),
-      };
-      const controller = new AbortController();
-      active.set(run.id, controller);
-      record(
-        run,
-        `${origin === "schedule" ? "Scheduled" : "Provider"} release event received for ${scenario}.`,
-      );
-      void replay(run, controller.signal, demoSession);
+    /**
+     * Record a replay another engine already finished — a watched repository's
+     * declared checks — so the ledger, the charts and the event stream read one
+     * run shape regardless of which engine produced the verdict.
+     */
+    attach(run: Run) {
+      persist.run(run.id, JSON.stringify(run));
+      for (const notify of subscribers.get(run.id) ?? []) notify(run);
       return run;
     },
+    start(
+      scenario: Scenario,
+      demoSession?: string,
+      origin = "event",
+      selection: {
+        provider?: ProviderId;
+        operation?: OperationKey;
+        trigger?: Run["trigger"];
+      } = {},
+    ) {
+      if (selection.trigger) {
+        const existing = fromDelivery(selection.trigger.delivery);
+        if (existing) return existing;
+      }
+      if (active.size >= 4) return;
+      const provider = selection.provider ?? "shipment";
+      const operationKey = selection.operation ?? operationFor(provider).key;
+      resolver.resolve(provider, scenario, operationKey);
+      const context = contextFor(operationKey);
+      const definition = context.definition;
+      const run: Run = {
+        id: randomUUID(),
+        origin: "sandbox",
+        trigger: selection.trigger,
+        scenario,
+        provider,
+        operationKey,
+        operation: definition.operation,
+        revision: context.revision,
+        fixRevision: context.fixRevision,
+        status: "Running",
+        events: [],
+        probes: definition.probes.map(({ id, name, expression }) => ({
+          id,
+          name,
+          source: `fixtures/${definition.sourceName}:${lineOf(context.source, expression)} · ${expression}`,
+          expected: definition.expected,
+        })),
+      };
+      return launch(
+        run,
+        selection.trigger
+          ? `GitHub ${selection.trigger.event} received for ${selection.trigger.repo}.`
+          : `${origin === "schedule" ? "Scheduled" : "Provider"} release event received for ${scenario} on ${definition.label}.`,
+        demoSession,
+      );
+    },
+    resumeWebhookRuns() {
+      for (const row of recoverable.all()) {
+        const run = JSON.parse(String(row.data)) as Run;
+        if (active.has(run.id)) continue;
+        if (active.size >= 4) break;
+        const context = contextFor(run.operationKey);
+        if (
+          run.revision !== context.revision ||
+          run.fixRevision !== context.fixRevision
+        ) {
+          run.status = "Inconclusive";
+          record(run, "Runtime restarted with a different consumer revision.");
+          continue;
+        }
+        run.events = run.events.slice(0, 1);
+        run.probes = run.probes.map(({ id, name, source, expected }) => ({
+          id,
+          name,
+          source,
+          expected,
+        }));
+        delete run.specs;
+        delete run.changes;
+        delete run.plan;
+        delete run.fix;
+        launch(run, "Runtime restarted. Replaying the original webhook run.");
+      }
+    },
     stop(id: string) {
-      if (get(id)?.status !== "Running") return false;
-      const controller = active.get(id);
-      controller?.abort();
-      return Boolean(controller);
+      return stop(get(id));
+    },
+    stopAll() {
+      let count = active.size;
+      for (const controller of active.values()) controller.abort();
+      for (const row of recoverable.all()) {
+        const run = JSON.parse(String(row.data)) as Run;
+        if (!active.has(run.id) && stop(run)) count++;
+      }
+      return count;
     },
     subscribe(id: string, notify: (run: Run) => void) {
       const listeners = subscribers.get(id) ?? new Set<(run: Run) => void>();

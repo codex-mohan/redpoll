@@ -127,6 +127,13 @@ test("the run analyst answers from the recorded evidence", async ({ page }) => {
   await expect(page.locator("#verdict")).toHaveText("Break verified");
   await openTab(page, "Ask");
   await expect(page.locator("#chat .panel.chat")).toBeVisible();
+  const send = page.getByRole("button", { name: "Send question" });
+  await expect(send).toBeVisible();
+  await expect(send).toBeDisabled();
+  await page
+    .locator("#chat-question")
+    .fill("Why did the legacy consumer fail?");
+  await expect(send).toBeEnabled();
 
   const suggestions = page.locator(".chat-suggestions button");
   await expect(suggestions).toHaveCount(3);
@@ -136,7 +143,9 @@ test("the run analyst answers from the recorded evidence", async ({ page }) => {
   await expect(answer).toBeVisible({ timeout: 20000 });
   await expect(answer).toContainText("legacy", { timeout: 20000 });
   await expect(answer.locator(".chat-meta")).toContainText("recorded summary");
-  await expect(page.locator(".chat-cites button")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Tools used" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Reuse question" }).click();
+  await expect(page.locator("#chat-question")).toHaveValue(/legacy/i);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

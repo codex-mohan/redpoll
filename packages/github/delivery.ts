@@ -1,4 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import type {
+  WriteIntent,
+  WriteOutcome,
+  WriteSupervisor,
+} from "./supervisor.ts";
 
 export type Issue = { id: string; title: string; draft: string };
 export type DeliveryResult =
@@ -42,6 +47,7 @@ export function createGitHubDelivery(
   database: DatabaseSync,
   settings: NonNullable<ReturnType<typeof githubConfig>>,
   request: typeof fetch = fetch,
+  supervisor?: WriteSupervisor,
 ) {
   const { repo } = settings;
   const resolveToken = async (): Promise<string> =>
@@ -105,13 +111,17 @@ export function createGitHubDelivery(
     return { url: entry.html_url, number: entry.number };
   }
 
-  async function find(id: string) {
+  async function find(id: string, signal?: AbortSignal) {
     for (let page = 1; page <= 5; page++) {
+      signal?.throwIfAborted();
+      const auth = await headers();
+      signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(5000);
       const response = await request(
         `${endpoint}?state=all&per_page=100&page=${page}`,
         {
-          headers: await headers(),
-          signal: AbortSignal.timeout(5000),
+          headers: auth,
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           redirect: "error",
         },
       );
@@ -185,9 +195,111 @@ export function createGitHubDelivery(
     return { state: "delivered", ...created, reused: false };
   }
 
+  async function deliverSupervised(
+    issue: Issue,
+    signal: AbortSignal,
+  ): Promise<WriteOutcome> {
+    const saved = select.get(repo, issue.id);
+    if (typeof saved?.url === "string" && typeof saved.number === "number")
+      return {
+        outcome: "done",
+        value: {
+          url: saved.url,
+          number: saved.number,
+          reused: true,
+        },
+      };
+    const existing = await find(issue.id, signal);
+    if (existing) {
+      reserve.run(repo, issue.id);
+      save.run(existing.url, existing.number, repo, issue.id);
+      return { outcome: "done", value: { ...existing, reused: true } };
+    }
+    // The marker lookup above is the reconciliation point. An empty page of
+    // results means the earlier attempt never reached GitHub, so this attempt
+    // posts again instead of waiting forever on its own reservation. An
+    // accepted-but-unconfirmed write is found by its marker and reused.
+    const auth = await headers();
+    signal.throwIfAborted();
+    reserve.run(repo, issue.id);
+    let response: Response;
+    try {
+      const { title, body } = draft(issue);
+      response = await request(endpoint, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ title, body }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        redirect: "error",
+      });
+    } catch (error) {
+      return {
+        outcome: "retry",
+        detail:
+          error instanceof Error
+            ? error.message
+            : "Issue creation ended without a response.",
+      };
+    }
+    if ([401, 403, 404, 410, 422, 429].includes(response.status)) {
+      release.run(repo, issue.id);
+      return {
+        outcome: "terminal",
+        detail: `GitHub rejected issue creation with HTTP ${response.status}.`,
+      };
+    }
+    if (response.status !== 201)
+      return {
+        outcome: "retry",
+        detail: `GitHub issue creation returned HTTP ${response.status}.`,
+      };
+    const created = receipt(await response.json().catch(() => null));
+    if (!created)
+      return {
+        outcome: "retry",
+        detail: "GitHub accepted issue creation but returned no receipt.",
+      };
+    save.run(created.url, created.number, repo, issue.id);
+    return { outcome: "done", value: { ...created, reused: false } };
+  }
+
+  supervisor?.register("issue", ({ payload, signal }) =>
+    deliverSupervised(payload as unknown as Issue, signal),
+  );
+
+  const intent = (issue: Issue): WriteIntent => ({
+    kind: "issue",
+    fingerprint: `issue:${repo}:${issue.id}`,
+    repo,
+    target: issue.id,
+    payload: issue,
+  });
+
   return {
     draft,
+    intent,
     publish(issue: Issue) {
+      if (supervisor) {
+        return supervisor
+          .enqueue({ ...intent(issue), force: true })
+          .then((result) => {
+            if (result.state === "done") {
+              const value = result.value as
+                | { url: string; number: number; reused: boolean }
+                | undefined;
+              if (!value?.url) return pending();
+              return {
+                state: "delivered" as const,
+                url: value.url,
+                number: value.number,
+                reused: value.reused,
+              };
+            }
+            if (result.state === "terminal")
+              throw new Error(result.detail ?? "GitHub delivery failed.");
+            return pending();
+          });
+      }
       const inFlight = queued.get(issue.id);
       if (inFlight) return inFlight;
       const result = deliver(issue).finally(() => queued.delete(issue.id));

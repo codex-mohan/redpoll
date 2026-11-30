@@ -1,12 +1,11 @@
 node_modules/
 .env
 .env.local
-.redpoll/
+.redpoll*/
 coverage/
 playwright-report/
 test-results/
 apps/web/dist/
-.redpoll-offline-stage/
 debug.log
 demo/raw.webm
 demo/page*.webm
@@ -19,7 +18,6 @@ demo/master.mp4
 demo/concat.txt
 graphify-out/graph.html
 graphify-out/cache/
-demo/raw.webm
 demo/frames-check/
 demo/proof/*.png
 demo/intro.mp4

@@ -1,14 +1,27 @@
 import { MotionConfig } from "framer-motion";
+import { AgentsActivity } from "./agents.tsx";
 import { renderOverview } from "./analytics.tsx";
 import { ChatPanel } from "./chat.tsx";
 import { enhanceSelects, refreshSelects } from "./dropdown.ts";
 import { renderInsights } from "./insights.tsx";
-import { duration, elapsed, tone } from "./metrics.ts";
-import { mount } from "./mount.ts";
-import { loadPreferences, motionMode, savePreferences } from "./prefs.ts";
+import {
+  duration,
+  elapsed,
+  repositoryOf,
+  revealed,
+  runScope,
+  tone,
+} from "./metrics.ts";
+import { mount, unmount } from "./mount.ts";
+import {
+  loadPreferences,
+  motionMode,
+  paceStep,
+  savePreferences,
+} from "./prefs.ts";
 import type { Names, Run } from "./types.ts";
 
-type TabName = "overview" | "runs" | "ask" | "insights" | "settings";
+type TabName = "overview" | "runs" | "agents" | "ask" | "insights" | "settings";
 
 type RuntimeConfig = {
   mode: "mastra" | "compatible" | "offline";
@@ -40,6 +53,8 @@ type RuntimeConfig = {
   chatModel: string | null;
   dataDir: string | null;
   hosted: boolean;
+  devReload?: boolean;
+  workflow?: { paused: boolean };
 };
 
 type ProbeSummary = {
@@ -61,19 +76,32 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
 const tabNames: readonly TabName[] = [
   "overview",
   "runs",
+  "agents",
   "ask",
   "insights",
   "settings",
 ];
 let scenarios: Names = {};
 let history: Run[] = [];
+let scopedHistory:
+  | { repo: string; runs?: Run[]; loading: boolean; failed?: boolean }
+  | undefined;
 let selected: Run | undefined;
+/**
+ * How much of the selected run's recorded sequence has been shown. The runtime
+ * writes a whole replay in tens of milliseconds, so the browser receives every
+ * frame at once; this cursor walks them at a readable pace and every panel
+ * renders the projection instead of the finished object.
+ */
+let cursor: { id: string; count: number } = { id: "", count: 0 };
+let cursorTimer: number | undefined;
 let stream: EventSource | undefined;
 let busy = false;
 let config: RuntimeConfig | undefined;
 let ready = false;
 let connection = "connecting";
 let activeTab: TabName = "overview";
+let workflowError: string | undefined;
 
 async function request<T>(
   path: string,
@@ -166,6 +194,7 @@ function selectTab(name: string, focus = false): void {
   const target = tabNames.includes(name as TabName)
     ? (name as TabName)
     : "overview";
+  if (activeTab === "agents" && target !== "agents") unmount("agents-activity");
   activeTab = target;
   document.body.dataset.tab = target;
   for (const tab of document.querySelectorAll<HTMLElement>('[role="tab"]')) {
@@ -228,7 +257,10 @@ window.addEventListener("hashchange", () =>
 function paintControls(): void {
   byId<HTMLSelectElement>("scenario").disabled = !ready || locked();
   byId<HTMLButtonElement>("run").disabled =
-    !ready || locked() || !byId<HTMLSelectElement>("scenario").value;
+    !ready ||
+    locked() ||
+    config?.workflow?.paused === true ||
+    !byId<HTMLSelectElement>("scenario").value;
   byId<HTMLButtonElement>("stop").disabled =
     busy || selected?.status !== "Running";
   const configured = Boolean((config?.models ?? []).length);
@@ -237,6 +269,8 @@ function paintControls(): void {
   probe.title = configured
     ? "Run the configured provider route against a fixed change set"
     : "Set REDPOLL_MODELS to configure a provider route";
+  byId<HTMLButtonElement>("workflow-toggle").disabled = busy || !ready;
+  byId<HTMLButtonElement>("workflow-stop").disabled = busy || !ready;
 }
 
 function paintPlanner(): void {
@@ -341,14 +375,85 @@ function paintRoute(): void {
   );
 }
 
+/* ------------------------------------------------- recorded sequence */
+
+/** The selected run as far as the recorded sequence has been shown. */
+function view(): Run | undefined {
+  if (!selected) return;
+  const count =
+    cursor.id === selected.id
+      ? Math.min(cursor.count, selected.events.length)
+      : selected.events.length;
+  return revealed(selected, count);
+}
+
+/**
+ * The recent list with the selected run at the point its walk has reached.
+ * Aggregates read this list, so a verdict or duration the walk has not shown
+ * yet cannot appear in a statistic, chart or summary ahead of its stage.
+ */
+function projectedHistory(): Run[] {
+  const shown = view();
+  if (!shown) return history;
+  return history.map((entry) => (entry.id === shown.id ? shown : entry));
+}
+
+/**
+ * Reveal one recorded event per step. A run that is still executing produces
+ * events slower than the step, so the cursor stays live; a run that finished
+ * in one burst is walked at the pace set in Settings. The engine is never
+ * delayed — this changes only how fast the recording is shown.
+ */
+function advance(): void {
+  if (cursorTimer !== undefined || !selected) return;
+  if (cursor.count >= selected.events.length) return;
+  const pace = paceStep();
+  if (
+    pace === 0 ||
+    motionMode() === "always" ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    cursor = { id: selected.id, count: selected.events.length };
+    return;
+  }
+  const id = selected.id;
+  cursorTimer = window.setTimeout(() => {
+    cursorTimer = undefined;
+    if (cursor.id !== id || !selected) return;
+    cursor = { id, count: Math.min(cursor.count + 1, selected.events.length) };
+    paint();
+    advance();
+  }, pace);
+}
+
 /* -------------------------------------------------------------- evidence */
 
 function paintEvidence(): void {
-  const run = selected;
-  const probe = run?.probes.find(
-    ({ id }) => id === byId<HTMLSelectElement>("probe").value,
+  const run = view();
+  const walking = Boolean(
+    run && selected && run.events.length < selected.events.length,
   );
-  const title = run?.status ?? "Ready";
+  const select = byId<HTMLSelectElement>("probe");
+  const options = run?.probes.map(({ id, name }) => [id, name] as const) ?? [];
+  if (
+    options.length &&
+    select.options.length === options.length &&
+    options.every(([id], index) => select.options[index]?.value === id)
+  ) {
+    // The same operation keeps its options; no rebuild while the user selects.
+  } else if (options.length) {
+    const prior = select.value;
+    select.replaceChildren(
+      ...options.map(([id, name]) => new Option(name, id)),
+    );
+    if (options.some(([id]) => id === prior)) select.value = prior;
+  }
+  const probe = run?.probes.find(({ id }) => id === select.value);
+  const title = walking
+    ? selected?.status === "Running"
+      ? "Running"
+      : "Replaying"
+    : (run?.status ?? "Ready");
   byId("empty-report").hidden = Boolean(run);
   byId("finding").hidden = !run;
   byId("trace").hidden = !run;
@@ -360,7 +465,7 @@ function paintEvidence(): void {
   text(
     "revision",
     run
-      ? `GET /shipments/{id} · ${run.revision.slice(0, 12)}${ms === undefined ? "" : ` · ${ms} ms`}`
+      ? `GET ${run.operation} · ${runScope(run)} · ${run.revision.slice(0, 12)}${ms === undefined ? "" : ` · ${ms} ms`}`
       : "GET /shipments/{id}",
   );
   text(
@@ -368,6 +473,35 @@ function paintEvidence(): void {
     probe?.source ?? "Consumer source appears after the replay starts.",
   );
   byId("source-link").hidden = !probe;
+  if (probe)
+    byId<HTMLAnchorElement>("source-link").href =
+      run?.operationKey === "ledger"
+        ? "/source/ledger-probes.ts"
+        : "/source/shipment-probes.ts";
+  const fix = run?.fix;
+  byId("fix").hidden = !fix;
+  if (fix) {
+    text("fix-verdict", fix.status);
+    byId("fix-verdict").className =
+      fix.status === "Fix verified" ? "green" : "tone-inconclusive";
+    text("fix-reason", fix.reason);
+    const verdict = (label: string, side: typeof fix.previous) =>
+      side ? `${label} ${side.passed ? "PASS" : "FAIL"}` : `${label} —`;
+    text(
+      "fix-paths",
+      [
+        verdict("Previous", fix.previous),
+        verdict("Broken current", fix.brokenCurrent),
+        verdict("Fixed current", fix.fixedCurrent),
+        fix.payloads?.current ? `payload ${fix.payloads.current.ref}` : "",
+        `corrected revision ${fix.consumer.revision.slice(0, 12)}`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    byId<HTMLAnchorElement>("fix-source").href = fix.consumer.link;
+    text("fix-source", `Read corrected consumer · ${fix.consumer.expression}`);
+  }
   text(
     "issue",
     run?.issue
@@ -432,7 +566,14 @@ function paintEvidence(): void {
     text(
       side,
       result
-        ? `${JSON.stringify(result.payload, null, 2)}\n\nExpected: in_transit\nReceived: ${String(result.actual ?? "missing")}`
+        ? [
+            result.payload === undefined
+              ? "No payload captured for this check."
+              : JSON.stringify(result.payload, null, 2),
+            "",
+            `Expected: ${String(probe?.expected ?? "not declared")}`,
+            `Received: ${String(result.actual ?? "missing")}`,
+          ].join("\n")
         : "No response recorded.",
     );
   }
@@ -450,29 +591,102 @@ function paintEvidence(): void {
 
 /* --------------------------------------------------------------- history */
 
+function historyScopeOf(run: Run): string {
+  return repositoryOf(run) ?? "fixture";
+}
+
+async function refreshScopedHistory(): Promise<void> {
+  const repo = byId<HTMLSelectElement>("history-repository").value;
+  if (!repo.includes("/")) {
+    scopedHistory = undefined;
+    paintHistory();
+    return;
+  }
+  if (scopedHistory?.repo !== repo) scopedHistory = { repo, loading: false };
+  const scope = scopedHistory;
+  if (scope.loading) return;
+  scope.loading = true;
+  scope.failed = false;
+  paintHistory();
+  try {
+    scope.runs = await request<Run[]>(
+      `/api/runs?repo=${encodeURIComponent(repo)}`,
+    );
+  } catch {
+    scope.failed = true;
+  } finally {
+    scope.loading = false;
+    if (scopedHistory === scope) paintHistory();
+  }
+}
+
 function paintHistory(): void {
   const filter = byId<HTMLSelectElement>("history-filter").value;
+  const repoFilter = byId<HTMLSelectElement>("history-repository");
+  const repoNames = [
+    ...new Set([
+      ...(config?.hosted
+        ? []
+        : (config?.watch?.repos ?? []).map(({ repo }) => repo)),
+      ...history
+        .map(repositoryOf)
+        .filter((repo): repo is string => Boolean(repo)),
+    ]),
+  ].sort();
+  const options = Array.from(repoFilter.options)
+    .slice(2)
+    .map(({ value }) => value);
+  if (repoNames.join("\n") !== options.join("\n")) {
+    const prior = repoFilter.value;
+    repoFilter.replaceChildren(
+      new Option("All repositories", "all"),
+      new Option("Standalone fixtures", "fixture"),
+      ...repoNames.map((repo) => new Option(repo, repo)),
+    );
+    repoFilter.value =
+      prior === "fixture" || repoNames.includes(prior) ? prior : "all";
+  }
+  const scope = repoFilter.value;
+  const scoped = scopedHistory?.repo === scope ? scopedHistory : undefined;
+  const source = scoped?.runs ?? history;
   const focused = document.activeElement;
   const priorFocus =
     focused instanceof HTMLElement ? focused.dataset.run : undefined;
-  const matching = history.filter(
+  const inScope = source.filter(
+    (entry) => scope === "all" || scope === historyScopeOf(entry),
+  );
+  const matching = inScope.filter(
     (entry) => !filter || entry.status === filter,
   );
-  text("history-count", `${matching.length}/${history.length}`);
+  text("history-count", `${matching.length}/${inScope.length}`);
   text("tab-runs-count", String(history.length));
+  const outsideFilter = Boolean(
+    selected &&
+      (scope !== "all" || filter) &&
+      !matching.some(({ id }) => id === selected?.id),
+  );
+  byId("report").hidden = outsideFilter;
+  byId("trace").hidden = outsideFilter || !view();
+  byId("filtered-run-empty").hidden = !outsideFilter;
   byId("history").replaceChildren(
     ...matching.map((entry) => {
       const row = document.createElement("li");
       const button = document.createElement("button");
       const label = document.createElement("span");
       const status = document.createElement("span");
+      const repo = document.createElement("span");
       const time = document.createElement("time");
       button.type = "button";
       button.dataset.run = entry.id;
-      label.textContent = scenarios[entry.scenario] ?? entry.scenario;
+      label.textContent =
+        entry.origin === "review"
+          ? "Pull request review"
+          : (scenarios[entry.scenario] ?? entry.scenario);
+      repo.textContent = runScope(entry);
+      repo.className = "history-scope";
       status.textContent = entry.status;
       status.className = `history-status ${tone(entry.status)}`;
-      label.append(status);
+      label.append(repo, status);
       time.dateTime = entry.events[0]?.at ?? "";
       if (time.dateTime)
         time.textContent = new Date(time.dateTime).toLocaleTimeString([], {
@@ -494,7 +708,16 @@ function paintHistory(): void {
   if (!matching.length) {
     const empty = document.createElement("li");
     empty.className = "muted";
-    empty.textContent = filter ? "No matching runs." : "No runs yet.";
+    empty.textContent =
+      scoped?.loading && !scoped.runs
+        ? `Loading runs for ${scope}…`
+        : scoped?.failed && !scoped.runs
+          ? `Could not load runs for ${scope}.`
+          : !inScope.length && scope.includes("/")
+            ? `No recorded runs for ${scope} yet.`
+            : filter || scope !== "all"
+              ? "No matching runs."
+              : "No runs yet.";
     byId("history").append(empty);
   }
 }
@@ -643,6 +866,60 @@ function paintSettings(): void {
     }),
   );
 }
+
+function paintWorkflow(): void {
+  const workflow = config?.workflow;
+  byId("workflow-controls").hidden = !workflow;
+  if (workflow) {
+    text(
+      "workflow-toggle",
+      workflow.paused ? "Resume workflow" : "Pause workflow",
+    );
+    text(
+      "workflow-status",
+      workflowError ??
+        (workflow.paused
+          ? "New runs and GitHub retries are paused."
+          : "The workflow is accepting new runs."),
+    );
+  } else {
+    text(
+      "workflow-status",
+      config?.hosted
+        ? "Showing activity for this demo session."
+        : connection === "offline"
+          ? "Runtime unavailable."
+          : "Connecting to the runtime.",
+    );
+  }
+}
+
+function updateWorkflow(action: "pause" | "resume" | "stop") {
+  return act(async () => {
+    workflowError = undefined;
+    try {
+      const workflow = await request<NonNullable<RuntimeConfig["workflow"]>>(
+        "/api/workflow",
+        { action },
+      );
+      if (config) config = { ...config, workflow };
+    } catch (error) {
+      workflowError =
+        error instanceof Error
+          ? error.message
+          : "Could not update the workflow.";
+    }
+  });
+}
+
+byId<HTMLButtonElement>("workflow-toggle").addEventListener(
+  "click",
+  () => void updateWorkflow(config?.workflow?.paused ? "resume" : "pause"),
+);
+byId<HTMLButtonElement>("workflow-stop").addEventListener(
+  "click",
+  () => void updateWorkflow("stop"),
+);
 
 byId<HTMLButtonElement>("watch-chip").addEventListener("click", () =>
   selectTab("settings"),
@@ -799,10 +1076,16 @@ byId<HTMLButtonElement>("settings-export").addEventListener("click", () =>
   }),
 );
 
-for (const id of ["pref-motion", "pref-density", "pref-decor"])
+for (const id of ["pref-motion", "pref-density", "pref-decor", "pref-pace"])
   byId<HTMLSelectElement>(id).addEventListener("change", (event) => {
     const target = event.target as HTMLSelectElement;
     savePreferences({ [id.replace("pref-", "")]: target.value });
+    // A pace change takes effect on the walk that is already running.
+    if (id === "pref-pace" && cursorTimer !== undefined) {
+      window.clearTimeout(cursorTimer);
+      cursorTimer = undefined;
+      advance();
+    }
     paint();
   });
 
@@ -831,10 +1114,20 @@ function paint(): void {
   paintHistory();
   paintHeader();
   paintSettings();
+  paintWorkflow();
+  if (activeTab === "agents" && ready)
+    mount(
+      "agents-activity",
+      <AgentsActivity
+        names={scenarios}
+        openRun={openAgentRun}
+        showDeliveries={!config?.hosted}
+      />,
+    );
   if (activeTab === "overview")
     renderOverview(
-      history,
-      selected,
+      projectedHistory(),
+      view(),
       scenarios,
       openRun,
       locked(),
@@ -844,27 +1137,8 @@ function paint(): void {
   if (activeTab === "ask") {
     const chat = byId("chat");
     chat.hidden = !selected;
+    byId("ask-empty").hidden = Boolean(selected);
     if (selected) {
-      text("ask-run-title", `Ask about ${selected.id.slice(0, 8)}`);
-      const rows: Array<[string, string]> = [
-        ["Run", selected.id],
-        ["Scenario", scenarios[selected.scenario] ?? selected.scenario],
-        ["Verdict", selected.status],
-        [
-          "Watching",
-          (config?.watch?.repos ?? []).map(({ repo }) => repo).join(" · ") ||
-            "nothing",
-        ],
-      ];
-      byId("ask-run").replaceChildren(
-        ...rows.flatMap(([label, value]) => {
-          const term = document.createElement("dt");
-          term.textContent = label;
-          const detail = document.createElement("dd");
-          detail.textContent = value;
-          return [term, detail];
-        }),
-      );
       mount(
         "chat",
         <MotionConfig reducedMotion={motionMode()}>
@@ -872,6 +1146,8 @@ function paint(): void {
             key={selected.id}
             chatEnabled={config?.chat ?? false}
             run={selected}
+            scenario={scenarios[selected.scenario] ?? selected.scenario}
+            watchedRepos={(config?.watch?.repos ?? []).map(({ repo }) => repo)}
           />
         </MotionConfig>,
       );
@@ -881,20 +1157,44 @@ function paint(): void {
 
 function update(run: Run): void {
   const position = history.findIndex(({ id }) => id === run.id);
+  const scopedRuns = scopedHistory?.runs;
+  const fromScopedHistory = scopedRuns?.some(({ id }) => id === run.id);
   history =
-    position < 0
+    position < 0 && !fromScopedHistory
       ? [run, ...history].slice(0, 48)
       : history.map((entry, index) => (index === position ? run : entry));
+  if (scopedHistory && scopedRuns && fromScopedHistory)
+    scopedHistory.runs = scopedRuns.map((entry) =>
+      entry.id === run.id ? run : entry,
+    );
   selected = run;
+  if (cursor.id !== run.id) {
+    if (cursorTimer !== undefined) {
+      window.clearTimeout(cursorTimer);
+      cursorTimer = undefined;
+    }
+    cursor = { id: run.id, count: Math.min(1, run.events.length) };
+  }
   text("status", run.publishing ? "Delivering GitHub issue" : "");
   byId("status").dataset.tone = tone(run.status);
+  advance();
   paint();
 }
 
 function openRun(run: Run): void {
+  const repo = byId<HTMLSelectElement>("history-repository");
+  const outcome = byId<HTMLSelectElement>("history-filter");
+  if (repo.value !== "all" && repo.value !== historyScopeOf(run))
+    repo.value = "all";
+  if (outcome.value && outcome.value !== run.status) outcome.value = "";
+  refreshSelects(byId("run-history"));
   follow(run);
   selectTab("runs");
   byId("report").scrollIntoView({ block: "nearest" });
+}
+
+function openAgentRun(id: string): void {
+  void act(async () => openRun(await request<Run>(`/api/runs/${id}`)));
 }
 
 function follow(run: Run): void {
@@ -949,6 +1249,10 @@ byId<HTMLButtonElement>("stop").addEventListener("click", () =>
 );
 byId("probe").addEventListener("change", paintEvidence);
 byId("history-filter").addEventListener("change", paintHistory);
+byId("history-repository").addEventListener(
+  "change",
+  () => void refreshScopedHistory(),
+);
 byId<HTMLButtonElement>("copy").addEventListener("click", () =>
   act(async () => {
     if (!selected?.issue) return;
@@ -959,6 +1263,31 @@ byId<HTMLButtonElement>("copy").addEventListener("click", () =>
 
 /* ------------------------------------------------------------------ boot */
 
+const POLL_MS = 15_000;
+let poll: number | undefined;
+
+/**
+ * Pick up runs another origin recorded — a scheduled replay or a watched
+ * repository's pull-request review — without disturbing the run on screen.
+ * Only unseen ids are prepended, so an in-flight reveal is never restarted.
+ */
+function startPolling(): void {
+  if (poll !== undefined) return;
+  poll = window.setInterval(() => {
+    if (document.hidden) return;
+    if (activeTab === "runs" && scopedHistory) void refreshScopedHistory();
+    void request<Run[]>("/api/runs")
+      .then((runs) => {
+        const known = new Set(history.map(({ id }) => id));
+        const added = runs.filter(({ id }) => !known.has(id));
+        if (!added.length) return;
+        history = [...added, ...history].slice(0, 48);
+        paint();
+      })
+      .catch(() => undefined);
+  }, POLL_MS);
+}
+
 async function connect(): Promise<void> {
   const retry = byId<HTMLButtonElement>("retry");
   retry.disabled = true;
@@ -966,11 +1295,19 @@ async function connect(): Promise<void> {
   text("status", "Loading run history.");
   paintPlanner();
   try {
-    [history, scenarios, config] = await Promise.all([
+    const [runs, names, runtime] = await Promise.all([
       request<Run[]>("/api/runs"),
       request<Names>("/api/scenarios"),
       request<RuntimeConfig>("/api/runtime"),
     ]);
+    // A replay started while this page was loading must not be replaced by the
+    // history snapshot that was requested before it existed.
+    history = [
+      ...history,
+      ...runs.filter(({ id }) => !history.some((entry) => entry.id === id)),
+    ].slice(0, 48);
+    scenarios = names;
+    config = runtime;
   } catch {
     setConnection("offline", "Runtime unavailable");
     text("status", "Redpoll could not connect to the runtime.");
@@ -978,9 +1315,27 @@ async function connect(): Promise<void> {
     retry.disabled = false;
     paintPlanner();
     paintHeader();
+    paintWorkflow();
     return;
   }
   retry.hidden = true;
+  if (config?.devReload) {
+    const key = "redpoll.dev.generation";
+    const reloads = new EventSource("/api/dev/reload");
+    reloads.onmessage = ({ data }: MessageEvent<string>) => {
+      try {
+        const generation = String(
+          (JSON.parse(data) as { generation?: unknown }).generation ?? "",
+        );
+        const stored = sessionStorage.getItem(key);
+        sessionStorage.setItem(key, generation);
+        if (stored && stored !== generation) window.location.reload();
+      } catch {
+        /* ignore malformed development reload frames */
+      }
+    };
+    window.addEventListener("beforeunload", () => reloads.close());
+  }
   byId<HTMLSelectElement>("scenario").replaceChildren(
     ...Object.entries(scenarios).map(([id, label]) => new Option(label, id)),
   );
@@ -995,13 +1350,16 @@ async function connect(): Promise<void> {
     preferences.density === "compact" ? "compact" : "comfortable";
   byId<HTMLSelectElement>("pref-decor").value =
     preferences.decor === "off" ? "off" : "on";
+  byId<HTMLSelectElement>("pref-pace").value = preferences.pace ?? "normal";
   byId<HTMLSelectElement>("pref-scenario").value = preferences.scenario ?? "";
   if (preferences.scenario && scenarios[preferences.scenario])
     byId<HTMLSelectElement>("scenario").value = preferences.scenario;
   refreshSelects();
   ready = true;
   setConnection("online", "Fixture sandbox");
-  if (history.length) follow(history[0]);
+  startPolling();
+  if (selected) paint();
+  else if (history.length) follow(history[0]);
   else paint();
 }
 

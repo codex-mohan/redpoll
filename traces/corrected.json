@@ -1,0 +1,179 @@
+{
+  "id": "dca859af-5cd2-492b-9160-6cddb3bddf37",
+  "scenario": "removed",
+  "provider": "shipment",
+  "operationKey": "shipment",
+  "operation": "/shipments/{id}",
+  "revision": "50c5cc72d116f48fa3b2c39f72756414cdfe9539adca76ca8123ad9ff7284b12",
+  "fixRevision": "9dcebc1689742d92be1193ad0094e9127d57bf561666ab77410a3364e211bc7a",
+  "status": "Break verified",
+  "events": [
+    {
+      "at": "2026-12-01T16:52:41.145Z",
+      "message": "Provider release event received for removed on Shipment API."
+    },
+    {
+      "at": "2026-12-01T16:52:41.174Z",
+      "message": "Compared provider OpenAPI snapshots. Removed: state. Added: status.",
+      "stage": "compare"
+    },
+    {
+      "at": "2026-12-01T16:52:41.174Z",
+      "message": "Planning checks for GET /shipments/{id}."
+    },
+    {
+      "at": "2026-12-01T16:52:41.175Z",
+      "message": "Probe order: legacy, compatible. Planner: deterministic, 0 ms.",
+      "stage": "plan"
+    },
+    {
+      "at": "2026-12-01T16:52:41.178Z",
+      "message": "Replayed both consumer checks against the previous API over HTTP.",
+      "stage": "before"
+    },
+    {
+      "at": "2026-12-01T16:52:41.180Z",
+      "message": "Replayed both consumer checks against the current API over HTTP.",
+      "stage": "after"
+    },
+    {
+      "at": "2026-12-01T16:52:41.180Z",
+      "message": "Fix verified: The corrected consumer reads status and passes against the identical current payload."
+    },
+    {
+      "at": "2026-12-01T16:52:41.181Z",
+      "message": "Persisted the local issue receipt.",
+      "stage": "verdict"
+    }
+  ],
+  "probes": [
+    {
+      "id": "legacy",
+      "name": "Legacy shipment consumer",
+      "source": "fixtures/shipment-probes.ts:9 · shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true,
+        "ms": 3,
+        "payloadRef": "8b8410b05fedfa31",
+        "at": "2026-12-01T16:52:41.178Z"
+      },
+      "after": {
+        "payload": {
+          "status": "in_transit"
+        },
+        "actual": null,
+        "passed": false,
+        "ms": 2,
+        "payloadRef": "16bc5e3dedfe4bbc",
+        "at": "2026-12-01T16:52:41.180Z"
+      }
+    },
+    {
+      "id": "compatible",
+      "name": "Compatible shipment consumer",
+      "source": "fixtures/shipment-probes.ts:15 · shipment.status ?? shipment.state",
+      "before": {
+        "payload": {
+          "state": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true,
+        "ms": 3,
+        "payloadRef": "8b8410b05fedfa31",
+        "at": "2026-12-01T16:52:41.178Z"
+      },
+      "after": {
+        "payload": {
+          "status": "in_transit"
+        },
+        "actual": "in_transit",
+        "passed": true,
+        "ms": 2,
+        "payloadRef": "16bc5e3dedfe4bbc",
+        "at": "2026-12-01T16:52:41.180Z"
+      }
+    }
+  ],
+  "specs": {
+    "previous": {
+      "hash": "4cc26ad69fa98ce2c82f7915088b3007e482320aa567f919437df396124a6ea4",
+      "source": "fixture",
+      "fetchedAt": "2026-12-01T16:52:41.173Z"
+    },
+    "current": {
+      "hash": "c424d5cc342f2c9cb0991cacb2234170df757a12aa74077912fc894208b05b4b",
+      "source": "fixture",
+      "fetchedAt": "2026-12-01T16:52:41.174Z"
+    }
+  },
+  "changes": {
+    "removed": ["state"],
+    "added": ["status"]
+  },
+  "plan": {
+    "source": "deterministic",
+    "order": ["legacy", "compatible"],
+    "durationMs": 0
+  },
+  "fix": {
+    "status": "Fix verified",
+    "reason": "The corrected consumer reads status and passes against the identical current payload.",
+    "consumer": {
+      "id": "corrected-shipment",
+      "name": "Corrected shipment consumer",
+      "expression": "shipment.status",
+      "source": "fixtures/corrected-consumers.ts:21 · shipment.status",
+      "revision": "9dcebc1689742d92be1193ad0094e9127d57bf561666ab77410a3364e211bc7a",
+      "link": "/source/corrected-consumers.ts"
+    },
+    "expected": "in_transit",
+    "previous": {
+      "field": "state",
+      "expected": "in_transit",
+      "actual": "in_transit",
+      "passed": true,
+      "payloadRef": "8b8410b05fedfa31",
+      "at": "2026-12-01T16:52:41.178Z"
+    },
+    "brokenCurrent": {
+      "field": "state",
+      "expected": "in_transit",
+      "actual": null,
+      "passed": false,
+      "payloadRef": "16bc5e3dedfe4bbc",
+      "at": "2026-12-01T16:52:41.180Z"
+    },
+    "fixedCurrent": {
+      "field": "status",
+      "expected": "in_transit",
+      "actual": "in_transit",
+      "passed": true,
+      "payloadRef": "16bc5e3dedfe4bbc",
+      "at": "2026-12-01T16:52:41.180Z"
+    },
+    "payloads": {
+      "previous": {
+        "ref": "8b8410b05fedfa31",
+        "version": "previous",
+        "link": "http://127.0.0.1:51382/previous/shipments/demo"
+      },
+      "current": {
+        "ref": "16bc5e3dedfe4bbc",
+        "version": "removed",
+        "link": "http://127.0.0.1:51382/removed/shipments/demo"
+      }
+    },
+    "verifiedAt": "2026-12-01T16:52:41.180Z"
+  },
+  "issue": {
+    "id": "10b963046cb388f9",
+    "title": "Restore shipment state after provider change",
+    "draft": "Restore shipment state after provider change\nGET /shipments/{id}\nfixtures/shipment-probes.ts:9 · shipment.state\nConsumer revision: 50c5cc72d116f48fa3b2c39f72756414cdfe9539adca76ca8123ad9ff7284b12\nPrevious API: PASS, {\"state\":\"in_transit\"}\nCurrent API: FAIL, expected in_transit, {\"status\":\"in_transit\"}\nFix verified: corrected consumer reads status and passes against the identical current payload.\nCorrected source: fixtures/corrected-consumers.ts (revision 9dcebc168974), payload 16bc5e3dedfe4bbc.\nSuggested migration: use status with state as a compatibility fallback.",
+    "reused": false
+  },
+  "publishing": false
+}

@@ -29,6 +29,10 @@ export type SeriesPoint = {
   label: string;
   caption: string;
   stamp: string;
+  /** Repository, or sandbox provider, the run belongs to. */
+  identity: string;
+  /** Accent reserved for that identity. */
+  accent: string;
 };
 
 export type BarRow = {

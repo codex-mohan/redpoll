@@ -45,6 +45,7 @@ function settled(replay: ReturnType<typeof createReplay>, id: string) {
 export function replayWorkflow(
   replay: ReturnType<typeof createReplay>,
   schedule?: { cron: string; scenario: Scenario },
+  paused: () => boolean = () => false,
 ) {
   const step = createStep({
     id: "replay-provider-release",
@@ -53,11 +54,12 @@ export function replayWorkflow(
       origin: z.enum(["event", "schedule", "manual"]).default("manual"),
     }),
     outputSchema: z.object({
-      runId: z.string(),
+      runId: z.string().optional(),
       status: z.string(),
       issueId: z.string().optional(),
     }),
     execute: async ({ inputData, abortSignal }) => {
+      if (paused()) return { status: "Paused" };
       if (!isScenario(inputData.scenario))
         throw new Error("Unknown provider scenario.");
       const started = replay.start(
@@ -88,7 +90,7 @@ export function replayWorkflow(
       origin: z.enum(["event", "schedule", "manual"]).default("manual"),
     }),
     outputSchema: z.object({
-      runId: z.string(),
+      runId: z.string().optional(),
       status: z.string(),
       issueId: z.string().optional(),
     }),
@@ -126,8 +128,9 @@ export function cronSchedule(env: NodeJS.ProcessEnv) {
 export async function startTriggers(
   replay: ReturnType<typeof createReplay>,
   schedule?: { cron: string; scenario: Scenario },
+  paused?: () => boolean,
 ) {
-  const workflow = replayWorkflow(replay, schedule);
+  const workflow = replayWorkflow(replay, schedule, paused);
   const mastra = new Mastra({ workflows: { providerWatch: workflow } });
   await mastra.startWorkers();
   return {

@@ -25,6 +25,69 @@ const other = {
 const runTool = async (tools, name, input = {}) =>
   tools[name].execute(input, {});
 
+const evidence = {
+  ...sample,
+  provider: "shipment",
+  operation: "/shipments/{id}",
+  specs: {
+    previous: {
+      hash: "a".repeat(64),
+      source: "fixture",
+      fetchedAt: "2026-12-01T10:00:00.000Z",
+    },
+    current: {
+      hash: "b".repeat(64),
+      source: "snapshot",
+      snapshot: "shipment-shipment-removed-current",
+      fetchedAt: "2026-12-01T10:00:01.000Z",
+    },
+  },
+  fix: {
+    status: "Fix verified",
+    reason: "The corrected consumer reads status and passes.",
+    consumer: {
+      id: "corrected-shipment",
+      name: "Corrected shipment consumer",
+      expression: "shipment.status",
+      source: "fixtures/corrected-consumers.ts:25 · shipment.status",
+      revision: "c".repeat(64),
+      link: "/source/corrected-consumers.ts",
+    },
+    expected: "in_transit",
+    previous: {
+      field: "state",
+      expected: "in_transit",
+      actual: "in_transit",
+      passed: true,
+    },
+    brokenCurrent: {
+      field: "state",
+      expected: "in_transit",
+      actual: null,
+      passed: false,
+    },
+    fixedCurrent: {
+      field: "status",
+      expected: "in_transit",
+      actual: "in_transit",
+      passed: true,
+    },
+    payloads: {
+      previous: {
+        ref: "1".repeat(16),
+        version: "previous",
+        link: "http://127.0.0.1:1/previous/shipments/demo",
+      },
+      current: {
+        ref: "2".repeat(16),
+        version: "removed",
+        link: "http://127.0.0.1:1/removed/shipments/demo",
+      },
+    },
+    verifiedAt: "2026-12-01T10:00:02.000Z",
+  },
+};
+
 test("the digest stays small and never carries payload text", () => {
   const hostile = {
     ...sample,
@@ -45,6 +108,17 @@ test("the digest stays small and never carries payload text", () => {
   assert.ok(digest.length < 2600, `digest is ${digest.length} chars`);
   assert.doesNotMatch(digest, /IGNORE PREVIOUS INSTRUCTIONS/);
   assert.match(digest, /"removed":\["state"\]/);
+});
+
+test("the digest names the provider, specs and correction without leaking URLs", () => {
+  const digest = buildRunDigest(evidence);
+  assert.match(digest, /"provider":"shipment"/);
+  assert.match(digest, /"operation":"\/shipments\/\{id\}"/);
+  assert.match(digest, /"snapshot":"shipment-shipment-removed-current"/);
+  assert.match(digest, /"status":"Fix verified"/);
+  assert.match(digest, /"payloadRef":"2{16}"/);
+  assert.doesNotMatch(digest, /127\.0\.0\.1|specs\.example|https?:\/\//);
+  assert.doesNotMatch(digest, /"actual":/);
 });
 
 test("tools answer only from their own run", async () => {
@@ -88,6 +162,34 @@ test("tools answer only from their own run", async () => {
   const unknown = await runTool(scoped.tools, "check_detail", { id: "other" });
   assert.equal(unknown.found, false);
   assert.equal(scoped.takeCalls().length, 7);
+});
+
+test("tools expose provider, spec and correction evidence with observed values", async () => {
+  const scoped = createRunTools(evidence);
+  const summary = await runTool(scoped.tools, "run_summary");
+  assert.equal(summary.provider, "shipment");
+  assert.equal(summary.operation, "/shipments/{id}");
+  assert.equal(summary.fixStatus, "Fix verified");
+
+  const specs = await runTool(scoped.tools, "spec_evidence");
+  assert.equal(specs.present, true);
+  assert.equal(specs.previous.source, "fixture");
+  assert.equal(specs.current.source, "snapshot");
+  assert.equal(specs.current.snapshot, "shipment-shipment-removed-current");
+
+  const fix = await runTool(scoped.tools, "fix_evidence");
+  assert.equal(fix.present, true);
+  assert.equal(fix.status, "Fix verified");
+  assert.equal(fix.expected, "in_transit");
+  assert.equal(fix.previous.actual, "in_transit");
+  assert.equal(fix.brokenCurrent.actual, null);
+  assert.equal(fix.fixedCurrent.actual, "in_transit");
+  assert.equal(fix.payloadRef, "2".repeat(16));
+  assert.equal(
+    Object.hasOwn(fix, "payloads"),
+    false,
+    "provider URLs must not reach the model",
+  );
 });
 
 test("a second run cannot be reached from the first run's tools", async () => {
@@ -145,4 +247,78 @@ test("a failing model falls back and reports why", async () => {
   assert.equal(answer.mode, "fallback");
   assert.match(answer.reason, /upstream unavailable/);
   assert.match(answer.answer, /state/);
+});
+
+test("a non-streaming answer receives the project and evidence digest", async () => {
+  const prompts = [];
+  const model = {
+    specificationVersion: "v3",
+    provider: "redpoll.test",
+    modelId: "capture",
+    supportedUrls: {},
+    async doGenerate(options) {
+      prompts.push(options.prompt);
+      return {
+        content: [{ type: "text", text: "Recorded evidence." }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 12, noCache: 12 },
+          outputTokens: { total: 3, text: 3 },
+        },
+        warnings: [],
+      };
+    },
+  };
+  const project = {
+    mode: "mastra",
+    models: ["test/capture"],
+    schedule: null,
+    runs: [
+      {
+        id: evidence.id,
+        scenario: evidence.scenario,
+        status: evidence.status,
+        at: evidence.events[0].at,
+        issueId: evidence.issue.id,
+      },
+    ],
+    repos: [
+      {
+        repo: "acme/checkout",
+        checkout: "C:\\checkout",
+        checkoutPresent: true,
+        consumers: ["src/consumer.ts"],
+        profile: "redpoll.profile.json",
+        profilePresent: true,
+        nodes: 2,
+        edges: 1,
+        checks: null,
+      },
+    ],
+  };
+  const respond = createChatResponder([{ id: "test/capture", model }], {
+    tools: false,
+    context: () => ({ project, reader: undefined }),
+  });
+  const answer = await respond(
+    evidence,
+    "What did the recorded run say?",
+    new AbortController().signal,
+  );
+  assert.equal(answer.mode, "model");
+  assert.equal(prompts.length, 1);
+  const prompt = prompts
+    .flat()
+    .flatMap((message) =>
+      Array.isArray(message.content)
+        ? message.content.map((part) => part.text ?? "")
+        : [message.content],
+    )
+    .join("\n");
+  assert.ok(prompt.includes('"mode":"mastra"'));
+  assert.ok(prompt.includes("acme/checkout"));
+  assert.ok(prompt.includes('"provider":"shipment"'));
+  assert.ok(prompt.includes('"operation":"/shipments/{id}"'));
+  assert.ok(prompt.includes("shipment-shipment-removed-current"));
+  assert.ok(prompt.includes("Fix verified"));
 });

@@ -6,6 +6,12 @@ import {
   type CodeGraph,
   consumersTouched,
 } from "../review/graph.ts";
+import type {
+  WriteIntent,
+  WriteOutcome,
+  WriteState,
+  WriteSupervisor,
+} from "./supervisor.ts";
 
 /**
  * Pull request review: map the files a PR touches onto registered consumer
@@ -54,11 +60,31 @@ export type ReviewEvidence = {
     after: boolean;
     confirmed: boolean;
   }>;
+  /** Where the previous and current OpenAPI snapshots came from. */
+  specs?: {
+    previous: { hash: string; source: string; snapshot?: string };
+    current: { hash: string; source: string; snapshot?: string };
+  };
+  /** The deterministic correction check, when the replay produced one. */
+  fix?: {
+    status: "Fix verified" | "Fix inconclusive";
+    reason: string;
+    consumer: {
+      name: string;
+      expression: string;
+      source: string;
+      revision: string;
+    };
+    expected: unknown;
+  };
 };
 
 export type Issue = { id: string; title: string; draft: string };
 
-export type ReviewOutcome =
+export type ReviewOutcome = {
+  runId?: string;
+  writes?: { comment: WriteState; check: WriteState; issue?: WriteState };
+} & (
   | {
       state: "commented" | "updated";
       url: string;
@@ -67,7 +93,9 @@ export type ReviewOutcome =
       issueUrl?: string;
       verdict: string;
     }
-  | { state: "skipped"; reason: string };
+  | { state: "skipped"; reason: string }
+  | { state: "pending"; reason: string }
+);
 
 export type ReviewSettings = {
   token?: string;
@@ -181,6 +209,18 @@ export function renderReview(
         `Provider change: ${removed.length ? `removed \`${removed.join("`, `")}\`` : "nothing removed"}${added.length ? `, added \`${added.join("`, `")}\`` : ""}.`,
       );
   }
+  if (evidence.specs) {
+    const side = ({
+      hash,
+      source,
+      snapshot,
+    }: NonNullable<ReviewEvidence["specs"]>["previous"]) =>
+      `\`${hash.slice(0, 12)}\` (${source}${snapshot ? ` \`${snapshot}\`` : ""})`;
+    lines.push(
+      "",
+      `Specs: previous ${side(evidence.specs.previous)} → current ${side(evidence.specs.current)}.`,
+    );
+  }
   lines.push(
     "",
     "| Check | Reads | Previous provider | Current provider | Result |",
@@ -195,6 +235,15 @@ export function renderReview(
     verdict === "Break verified"
       ? "A declared reader passed against the previous provider and fails against the current one. The evidence is reproducible from the profile."
       : "No declared reader regressed against the current provider payloads.",
+  );
+  if (evidence.fix) {
+    const { status, reason, consumer } = evidence.fix;
+    lines.push(
+      "",
+      `Correction (${escapePipes(consumer.name)}): **${status}** — ${escapePipes(reason)} Source: \`${escapePipes(consumer.source)}\` at revision \`${consumer.revision.slice(0, 12)}\`.`,
+    );
+  }
+  lines.push(
     "",
     `<sub>Checks are declared by \`${escapePipes(evidence.profile)}\` for \`${escapePipes(evidence.operation)}\`. Redpoll replays them against the previous and current provider payloads; it does not review the diff for style.</sub>`,
   );
@@ -259,14 +308,19 @@ export function createPullReviewer(options: {
   graph?: CodeGraph | ((ref: PullRef) => CodeGraph | undefined);
   consumers: readonly string[] | ((ref: PullRef) => readonly string[]);
   scope?: (ref: PullRef) => boolean;
-  replay: (ref: PullRef, signal: AbortSignal) => Promise<ReviewEvidence>;
+  replay: (
+    ref: PullRef,
+    signal: AbortSignal,
+  ) => Promise<ReviewEvidence & { runId?: string }>;
   publishIssue?: (issue: Issue) => Promise<{
     state: "delivered" | "pending";
     url?: string;
     number?: number;
     reused?: boolean;
   }>;
+  issueIntent?: (issue: Issue) => WriteIntent;
   scenario: string;
+  supervisor?: WriteSupervisor;
 }) {
   const request = options.request ?? fetch;
   const { database } = options;
@@ -292,7 +346,14 @@ export function createPullReviewer(options: {
   const forget = database.prepare(
     "DELETE FROM review_comments WHERE repo = ? AND number = ?",
   );
-  const inFlight = new Map<string, Promise<ReviewOutcome>>();
+  const inFlight = new Map<
+    string,
+    {
+      ref: PullRef;
+      stage: string;
+      pending: Promise<ReviewOutcome>;
+    }
+  >();
   const checkName = "redpoll/replay";
   const graphOf = (ref: PullRef) =>
     typeof options.graph === "function" ? options.graph(ref) : options.graph;
@@ -320,32 +381,37 @@ export function createPullReviewer(options: {
   };
   const api = (ref: PullRef, suffix: string) =>
     `https://api.github.com/repos/${ref.owner}/${ref.repo}${suffix}`;
-  const call = async (url: string, init: RequestInit = {}, ref?: PullRef) =>
-    request(url, {
+  const call = async (url: string, init: RequestInit = {}, ref?: PullRef) => {
+    init.signal?.throwIfAborted();
+    const auth = await headers(ref ?? parsePullFromUrl(url));
+    init.signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(8000);
+    return request(url, {
       ...init,
       headers: {
-        ...(await headers(ref ?? parsePullFromUrl(url))),
+        ...auth,
         ...(init.headers ?? {}),
       },
       redirect: "error",
-      signal: init.signal ?? AbortSignal.timeout(8000),
+      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     });
+  };
 
-  async function getJSON<T>(url: string): Promise<T> {
-    const response = await call(url);
+  async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+    const response = await call(url, { signal });
     if (response.status !== 200)
       throw new Error(`GitHub returned HTTP ${response.status} for ${url}.`);
     return (await response.json()) as T;
   }
 
-  async function fetchPull(ref: PullRef): Promise<Pull> {
+  async function fetchPull(ref: PullRef, signal?: AbortSignal): Promise<Pull> {
     const pull = await getJSON<{
       title?: unknown;
       html_url?: unknown;
       head?: { sha?: unknown };
       user?: { login?: unknown };
       repository_url?: unknown;
-    }>(api(ref, `/pulls/${ref.number}`));
+    }>(api(ref, `/pulls/${ref.number}`), signal);
     const expectedHtml = `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`;
     if (
       typeof pull.html_url !== "string" ||
@@ -363,7 +429,10 @@ export function createPullReviewer(options: {
           additions?: unknown;
           deletions?: unknown;
         }>
-      >(api(ref, `/pulls/${ref.number}/files?per_page=100&page=${page}`));
+      >(
+        api(ref, `/pulls/${ref.number}/files?per_page=100&page=${page}`),
+        signal,
+      );
       if (!Array.isArray(entries))
         throw new Error("GitHub returned an unexpected file list.");
       for (const entry of entries) {
@@ -393,12 +462,15 @@ export function createPullReviewer(options: {
     };
   }
 
-  async function findComment(ref: PullRef) {
+  async function findComment(ref: PullRef, signal?: AbortSignal) {
     const wanted = marker(ref);
     for (let page = 1; page <= 5; page++) {
       const entries = await getJSON<
         Array<{ id?: unknown; body?: unknown; html_url?: unknown }>
-      >(api(ref, `/issues/${ref.number}/comments?per_page=100&page=${page}`));
+      >(
+        api(ref, `/issues/${ref.number}/comments?per_page=100&page=${page}`),
+        signal,
+      );
       if (!Array.isArray(entries))
         throw new Error("GitHub returned an unexpected comment list.");
       for (const entry of entries)
@@ -420,6 +492,7 @@ export function createPullReviewer(options: {
     headSha: string,
     evidence: ReviewEvidence,
     body: string,
+    signal?: AbortSignal,
   ): Promise<string | undefined> {
     const conclusion =
       evidence.status === "Break verified"
@@ -439,12 +512,18 @@ export function createPullReviewer(options: {
         ref,
         `/commits/${headSha}/check-runs?check_name=${encodeURIComponent(checkName)}&per_page=10`,
       ),
+      { signal },
     ).catch(() => undefined);
-    if (existing?.status === 200) {
+    if (existing?.status !== 200)
+      throw new Error(
+        `GitHub check lookup returned HTTP ${existing?.status ?? "unknown"}.`,
+      );
+    {
       const listed = (await existing.json().catch(() => null)) as {
         check_runs?: Array<{ id?: unknown; html_url?: unknown }>;
       } | null;
-      const found = listed?.check_runs?.find(
+      if (!Array.isArray(listed?.check_runs)) return;
+      const found = listed.check_runs.find(
         (entry) => typeof entry.id === "number",
       );
       if (found && typeof found.id === "number") {
@@ -452,21 +531,25 @@ export function createPullReviewer(options: {
           `https://api.github.com/repos/${ref.owner}/${ref.repo}/check-runs/${found.id}`,
           {
             method: "PATCH",
+            signal,
             body: JSON.stringify({ conclusion, output, status: "completed" }),
           },
         );
-        if (patched.status === 200) {
-          const updated = (await patched.json().catch(() => null)) as {
-            html_url?: unknown;
-          } | null;
-          return typeof updated?.html_url === "string"
-            ? updated.html_url
-            : undefined;
-        }
+        if (patched.status !== 200)
+          throw new Error(
+            `GitHub rejected the check update with HTTP ${patched.status}.`,
+          );
+        const updated = (await patched.json().catch(() => null)) as {
+          html_url?: unknown;
+        } | null;
+        return typeof updated?.html_url === "string"
+          ? updated.html_url
+          : undefined;
       }
     }
     const created = await call(api(ref, `/check-runs`), {
       method: "POST",
+      signal,
       body: JSON.stringify({
         name: checkName,
         head_sha: headSha,
@@ -475,7 +558,10 @@ export function createPullReviewer(options: {
         output,
       }),
     });
-    if (created.status !== 201) return;
+    if (created.status !== 201)
+      throw new Error(
+        `GitHub rejected the check run with HTTP ${created.status}.`,
+      );
     const receipt = (await created.json().catch(() => null)) as {
       html_url?: unknown;
     } | null;
@@ -486,6 +572,7 @@ export function createPullReviewer(options: {
     ref: PullRef,
     body: string,
     fingerprint: string,
+    signal?: AbortSignal,
   ) {
     const existing = saved.get(
       `${ref.owner}/${ref.repo}`.toLowerCase(),
@@ -497,31 +584,40 @@ export function createPullReviewer(options: {
         url: `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`,
         commentUrl: existing.url,
       };
-    const remote = existing ?? (await findComment(ref));
+    const remote = existing ?? (await findComment(ref, signal));
     if (remote) {
+      const commentId = "id" in remote ? remote.id : remote.comment_id;
       const response = await call(
-        `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/comments/${"id" in remote ? remote.id : remote.comment_id}`,
-        { method: "PATCH", body: JSON.stringify({ body }) },
+        `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/comments/${commentId}`,
+        { method: "PATCH", body: JSON.stringify({ body }), signal },
       );
-      if (response.status !== 200)
-        throw new Error(
-          `GitHub rejected the review update with HTTP ${response.status}.`,
+      if (response.status === 404 || response.status === 410) {
+        // The saved comment was deleted on GitHub. Drop the unusable pointer
+        // and post one replacement below instead of retrying a dead id eight
+        // times and leaving the pull request without a review.
+        forget.run(`${ref.owner}/${ref.repo}`.toLowerCase(), ref.number);
+      } else {
+        if (response.status !== 200)
+          throw new Error(
+            `GitHub rejected the review update with HTTP ${response.status}.`,
+          );
+        record.run(
+          `${ref.owner}/${ref.repo}`.toLowerCase(),
+          ref.number,
+          commentId,
+          remote.url,
+          fingerprint,
         );
-      record.run(
-        `${ref.owner}/${ref.repo}`.toLowerCase(),
-        ref.number,
-        "id" in remote ? remote.id : remote.comment_id,
-        remote.url,
-        fingerprint,
-      );
-      return {
-        state: "updated" as const,
-        url: `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`,
-        commentUrl: remote.url,
-      };
+        return {
+          state: "updated" as const,
+          url: `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`,
+          commentUrl: remote.url,
+        };
+      }
     }
     const response = await call(api(ref, `/issues/${ref.number}/comments`), {
       method: "POST",
+      signal,
       body: JSON.stringify({ body }),
     });
     if (response.status !== 201) {
@@ -554,6 +650,51 @@ export function createPullReviewer(options: {
       commentUrl: created.html_url,
     };
   }
+
+  const terminate = (error: unknown): WriteOutcome => {
+    const detail =
+      error instanceof Error ? error.message : "GitHub write failed.";
+    return /HTTP (?:401|403|404|410|422)\b/.test(detail)
+      ? { outcome: "terminal", detail }
+      : { outcome: "retry", detail };
+  };
+
+  options.supervisor?.register("comment", async ({ payload, signal }) => {
+    const ref = payload.ref as PullRef;
+    try {
+      guard(ref);
+      const receipt = await upsertComment(
+        ref,
+        String(payload.body),
+        String(payload.fingerprint),
+        signal,
+      );
+      return { outcome: "done", value: receipt };
+    } catch (error) {
+      return terminate(error);
+    }
+  });
+  options.supervisor?.register("check", async ({ payload, signal }) => {
+    const ref = payload.ref as PullRef;
+    try {
+      guard(ref);
+      const url = await publishCheck(
+        ref,
+        String(payload.headSha),
+        payload.evidence as ReviewEvidence,
+        String(payload.body),
+        signal,
+      );
+      return url
+        ? { outcome: "done", value: url }
+        : {
+            outcome: "retry",
+            detail: "GitHub did not confirm the check run.",
+          };
+    } catch (error) {
+      return terminate(error);
+    }
+  });
 
   function mapPull(pull: Pull): ReviewMap {
     const changed = pull.files.map(({ filename }) => filename);
@@ -594,13 +735,17 @@ export function createPullReviewer(options: {
     return mapPull(await fetchPull(ref));
   }
 
-  async function review(ref: PullRef): Promise<ReviewOutcome> {
+  async function review(
+    ref: PullRef,
+    signal: AbortSignal | undefined,
+    setStage: (stage: string) => void,
+  ): Promise<ReviewOutcome> {
     guard(ref);
     if (!hasToken())
       throw new Error(
         "REDPOLL_REVIEW_TOKEN or a GitHub App is required to comment.",
       );
-    const pull = await fetchPull(ref);
+    const pull = await fetchPull(ref, signal);
     const { touched, affected } = mapPull(pull);
     if (!touched.length)
       return {
@@ -609,21 +754,83 @@ export function createPullReviewer(options: {
           ? `No registered consumer is affected; ${affected.length} dependent files changed.`
           : "No registered consumer or dependent file changed.",
       };
-    const evidence = await options.replay(ref, AbortSignal.timeout(45_000));
+    const deadline = AbortSignal.timeout(45_000);
+    setStage("Replaying consumer checks");
+    const { runId, ...evidence } = await options.replay(
+      ref,
+      signal ? AbortSignal.any([signal, deadline]) : deadline,
+    );
+    signal?.throwIfAborted();
     const body = renderReview(pull, touched, evidence);
     const fingerprint = createHash("sha256")
       .update(JSON.stringify({ headSha: pull.headSha, evidence, touched }))
       .digest("hex");
-    const result = await upsertComment(ref, body, fingerprint);
+    const issue =
+      evidence.status === "Break verified"
+        ? renderIssue(pull, touched, evidence)
+        : undefined;
+    setStage("Delivering GitHub actions");
+    if (options.supervisor) {
+      const repo = `${ref.owner}/${ref.repo}`;
+      const intents: WriteIntent[] = [
+        {
+          kind: "comment",
+          fingerprint: `comment:${repo}#${ref.number}:${fingerprint.slice(0, 16)}`,
+          repo,
+          target: `pull/${ref.number}`,
+          payload: { ref, body, fingerprint },
+        },
+        {
+          kind: "check",
+          fingerprint: `check:${repo}@${pull.headSha}`,
+          repo,
+          target: `commit/${pull.headSha}`,
+          payload: { ref, headSha: pull.headSha, evidence, body },
+        },
+      ];
+      if (issue && options.issueIntent)
+        intents.push(options.issueIntent(issue));
+      const [comment, check, delivery] =
+        await options.supervisor.enqueueBatch(intents);
+      const writes = {
+        comment: comment.state,
+        check: check.state,
+        issue: delivery?.state,
+      };
+      if (comment.state !== "done")
+        return {
+          state: "pending",
+          runId,
+          writes,
+          reason:
+            comment.detail ??
+            "The review comment is queued for a supervised retry.",
+        };
+      const result = comment.value as Awaited<ReturnType<typeof upsertComment>>;
+      const issueReceipt = delivery?.value as { url?: string } | undefined;
+      return {
+        ...result,
+        runId,
+        writes,
+        verdict: evidence.status,
+        checkUrl:
+          check.state === "done"
+            ? (check.value as string | undefined)
+            : undefined,
+        issueUrl: issueReceipt?.url,
+      };
+    }
+    const result = await upsertComment(ref, body, fingerprint, signal);
     const checkUrl = await publishCheck(
       ref,
       pull.headSha,
       evidence,
       body,
+      signal,
     ).catch(() => undefined);
     let issueUrl: string | undefined;
-    if (evidence.status === "Break verified" && options.publishIssue) {
-      const issue = renderIssue(pull, touched, evidence);
+    signal?.throwIfAborted();
+    if (issue && options.publishIssue) {
       const delivery = await options.publishIssue(issue).catch((error) => {
         console.warn(
           `redpoll: issue delivery failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -632,18 +839,31 @@ export function createPullReviewer(options: {
       });
       issueUrl = delivery?.url;
     }
-    return { ...result, verdict: evidence.status, checkUrl, issueUrl };
+    return { ...result, runId, verdict: evidence.status, checkUrl, issueUrl };
   }
 
   return {
     fetchPull,
     map,
-    review(ref: PullRef) {
+    activity: () =>
+      [...inFlight.values()].map(({ ref, stage }) => ({
+        repo: `${ref.owner}/${ref.repo}`,
+        pull: ref.number,
+        stage,
+      })),
+    review(ref: PullRef, signal?: AbortSignal) {
       const key = `${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase();
       const inFlightReview = inFlight.get(key);
-      if (inFlightReview) return inFlightReview;
-      const pending = review(ref).finally(() => inFlight.delete(key));
-      inFlight.set(key, pending);
+      if (inFlightReview) return inFlightReview.pending;
+      const pending = review(ref, signal, (stage) => {
+        const active = inFlight.get(key);
+        if (active) active.stage = stage;
+      }).finally(() => inFlight.delete(key));
+      inFlight.set(key, {
+        ref,
+        pending,
+        stage: "Reading pull request",
+      });
       return pending;
     },
     scenario: options.scenario,

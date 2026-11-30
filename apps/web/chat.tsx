@@ -3,14 +3,15 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import "streamdown/styles.css";
+import { ChatTools } from "./chat-tools.tsx";
+import { repositoryOf, runScope } from "./metrics.ts";
 import type { Run } from "./types.ts";
 
 /**
  * Run analyst.
  *
  * A question box bound to one run. The answer is generated from that run's
- * evidence only, and the tools the model used are shown as chips so the reader
- * can check it instead of trusting it. Conversations and their messages live
+ * evidence and the watched project. Conversations and their messages live
  * on the server, so they survive a reload and a new tab.
  */
 
@@ -18,13 +19,15 @@ type Answer = {
   answer: string;
   mode: "model" | "fallback" | "summary";
   model?: string;
-  toolCalls?: Cite[];
+  toolCalls?: string[];
   usage?: { input: number; output: number };
   durationMs: number;
   reason?: string;
 };
 
-type Cite = { name: string; id: string };
+type StreamAnswer = Omit<Answer, "toolCalls"> & {
+  toolCalls?: { name: string }[];
+};
 
 type Message =
   | { id: string; role: "user"; text: string }
@@ -86,10 +89,7 @@ function toMessages(stored: Stored[]): Message[] {
           role: "analyst",
           answer: {
             ...entry.answer,
-            toolCalls: (entry.toolCalls ?? []).map((name, index) => ({
-              name,
-              id: `${name}-${index}`,
-            })),
+            toolCalls: entry.toolCalls,
           },
         },
       ];
@@ -121,25 +121,66 @@ async function loadMessages(conversationId: string): Promise<Message[]> {
   }
 }
 
-async function createConversation(runId: string): Promise<Conversation> {
+async function createConversation(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<Conversation> {
   const response = await fetch(`/api/runs/${runId}/conversations`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
+    signal,
   });
   if (!response.ok) throw new Error("Could not start a conversation.");
   return (await response.json()) as Conversation;
 }
 
+function CopyMessage({ text, label }: { text: string; label: string }) {
+  const [feedback, setFeedback] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("Copied");
+    } catch {
+      setFeedback("Copy failed. Select the message to copy it.");
+    }
+  }
+  return (
+    <>
+      <button type="button" aria-label={label} onClick={() => void copy()}>
+        <svg
+          aria-hidden="true"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+        >
+          <path d="M6 5h7v9H6zM4 11H3V2h7v1" />
+        </svg>
+        Copy
+      </button>
+      <span className="chat-copy-status" role="status">
+        {feedback}
+      </span>
+    </>
+  );
+}
+
 export function ChatPanel({
   run,
   chatEnabled,
+  scenario,
+  watchedRepos,
 }: {
   run: Run;
   chatEnabled: boolean;
+  scenario: string;
+  watchedRepos: string[];
 }) {
   const reduce = useReducedMotion();
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [active, setActive] = useState<string>();
   const [thread, setThread] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState<string | undefined>(undefined);
@@ -148,9 +189,12 @@ export function ChatPanel({
   const [error, setError] = useState<string>();
   const [limit, setLimit] = useState(false);
   const abort = useRef<AbortController | undefined>(undefined);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const load = useRef(0);
+  const blocked = pending || limit || run.status === "Running";
 
   useEffect(() => {
     let live = true;
@@ -182,6 +226,8 @@ export function ChatPanel({
   }, [thread, pending]);
 
   async function openConversation(id: string) {
+    if (showHistory) historyToggle.current?.focus();
+    setShowHistory(false);
     if (pending || id === active) return;
     setActive(id);
     setThread([]);
@@ -199,6 +245,7 @@ export function ChatPanel({
       setConversations((current) => [created, ...current]);
       setActive(created.id);
       setThread([]);
+      setShowHistory(false);
     } catch {
       setError(
         "Could not start a conversation. Check the runtime, then retry.",
@@ -208,22 +255,26 @@ export function ChatPanel({
 
   async function ask(question: string) {
     const text = question.trim();
-    if (!text || pending) return;
+    if (!text || blocked) return;
     setError(undefined);
     setDraft("");
     setPending(true);
+    pinned.current = true;
     load.current++;
     const controller = new AbortController();
     abort.current = controller;
+    let questionSent = false;
+    let replyId: string | undefined;
     try {
       let conversationId = active;
       if (!conversationId) {
-        const created = await createConversation(run.id);
+        const created = await createConversation(run.id, controller.signal);
         setConversations((current) => [created, ...current]);
         setActive(created.id);
         conversationId = created.id;
       }
       setThread((current) => [...current, { id: newId(), role: "user", text }]);
+      questionSent = true;
       const response = await fetch(
         `/api/conversations/${conversationId}/ask/stream`,
         {
@@ -253,6 +304,7 @@ export function ChatPanel({
       }
 
       const id = newId();
+      replyId = id;
       setStreaming(id);
       setThread((current) => [
         ...current,
@@ -266,7 +318,7 @@ export function ChatPanel({
       const decoder = new TextDecoder();
       let buffer = "";
       let live = "";
-      let done: Answer | undefined;
+      let done: StreamAnswer | undefined;
       for (;;) {
         const chunk = await reader.read();
         if (chunk.done) break;
@@ -279,7 +331,7 @@ export function ChatPanel({
           if (payload.trim()) {
             const event = JSON.parse(payload) as
               | { type: "text"; text: string }
-              | { type: "done"; answer: Answer }
+              | { type: "done"; answer: StreamAnswer }
               | { type: "error"; message: string };
             if (event.type === "text") {
               live += event.text;
@@ -303,14 +355,10 @@ export function ChatPanel({
         }
       }
       if (!done) throw new Error("The analyst stream ended early.");
-      const parsed = done as Answer & { toolCalls?: { name: string }[] };
       const answer: Answer = {
-        ...parsed,
-        answer: parsed.answer || live,
-        toolCalls: parsed.toolCalls?.map((call, index) => ({
-          name: call.name,
-          id: `${call.name}-${index}`,
-        })),
+        ...done,
+        answer: done.answer || live,
+        toolCalls: done.toolCalls?.map(({ name }) => name),
       };
       setThread((current) =>
         current.map((message) =>
@@ -321,18 +369,23 @@ export function ChatPanel({
       );
       setConversations(await loadConversations(run.id));
     } catch (failure) {
-      if (failure instanceof DOMException && failure.name === "AbortError") {
+      const failed =
+        failure instanceof DOMException && failure.name === "AbortError"
+          ? "Cancelled."
+          : "The analyst could not finish the answer. Try again.";
+      if (questionSent) {
         setThread((current) => [
-          ...current,
+          ...current.filter((message) => message.id !== replyId),
           {
             id: newId(),
             role: "analyst",
             answer: { answer: "", mode: "fallback", durationMs: 0 },
-            failed: "Cancelled.",
+            failed,
           },
         ]);
       } else {
-        setError("The analyst is unreachable. Check the runtime, then retry.");
+        setDraft(text);
+        setError(failed);
       }
     } finally {
       abort.current = undefined;
@@ -341,211 +394,315 @@ export function ChatPanel({
     }
   }
 
-  const mode =
-    thread.length === 0
-      ? chatEnabled
-        ? "Analyst · model"
-        : "Recorded summary"
-      : undefined;
-
   return (
-    <section className="panel chat" aria-labelledby="chat-title">
-      <header className="panel-heading">
-        <div>
-          <h2 id="chat-title">Ask about this run</h2>
-          <p>Answers come from this run's evidence, nothing else.</p>
-        </div>
-        {mode && <span className="chart-window">{mode}</span>}
-      </header>
+    <section className="panel chat" aria-label="Ask about this run">
       <nav className="chat-rail" aria-label="Conversations">
-        <button
-          type="button"
-          className="chat-new"
-          onClick={() => void startConversation()}
-          disabled={pending}
-        >
-          New conversation
-        </button>
-        <ul>
-          {conversations.map((conversation) => (
-            <li key={conversation.id}>
-              <button
-                type="button"
-                className="chat-conversation"
-                aria-current={conversation.id === active ? "true" : undefined}
-                aria-label={`${conversation.title || "Untitled"}, ${conversation.messages} messages`}
-                onClick={() => void openConversation(conversation.id)}
-                disabled={pending}
-                title={conversation.title || "Untitled conversation"}
-              >
-                <span>{conversation.title || "Untitled"}</span>
-                <span className="chat-count">{conversation.messages}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <div
-        className="chat-thread"
-        ref={scroller}
-        role="log"
-        aria-live="polite"
-        aria-label="Conversation"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          pinned.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight <
-            24;
-        }}
-      >
-        {thread.length === 0 && !pending && (
-          <div className="chat-empty">
-            <p className="muted">
-              {chatEnabled
-                ? "Ask about this run, the watched repositories, or read a file from a checkout."
-                : "No model is configured, so answers are the recorded facts."}
-            </p>
-            <ul className="chat-suggestions">
-              {suggestions(run).map((question) => (
-                <li key={question}>
-                  <button type="button" onClick={() => void ask(question)}>
-                    {question}
+        <div className="chat-rail-header">
+          <h3>Conversations</h3>
+          <button
+            type="button"
+            className="chat-history-toggle"
+            ref={historyToggle}
+            aria-expanded={showHistory}
+            aria-controls="chat-history"
+            onClick={() => setShowHistory(!showHistory)}
+          >
+            Conversations
+          </button>
+          <button
+            type="button"
+            className="chat-new"
+            onClick={() => void startConversation()}
+            disabled={pending}
+          >
+            <svg
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+            >
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+            New conversation
+          </button>
+        </div>
+        <div id="chat-history" className="chat-history" data-open={showHistory}>
+          {conversations.length ? (
+            <ul>
+              {conversations.map((conversation) => (
+                <li key={conversation.id}>
+                  <button
+                    type="button"
+                    className="chat-conversation"
+                    aria-current={
+                      conversation.id === active ? "true" : undefined
+                    }
+                    aria-label={`${conversation.title || "Untitled"}, ${conversation.messages} messages`}
+                    onClick={() => void openConversation(conversation.id)}
+                    disabled={pending}
+                    title={conversation.title || "Untitled conversation"}
+                  >
+                    <span>{conversation.title || "Untitled"}</span>
+                    <span className="chat-count">{conversation.messages}</span>
                   </button>
                 </li>
               ))}
             </ul>
-          </div>
-        )}
-        <AnimatePresence initial={false}>
-          {thread.map((message) => (
-            <motion.div
-              key={message.id}
-              className={`chat-message ${message.role}`}
-              initial={reduce ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, ease: "easeOut" }}
-            >
-              {message.role === "user" ? (
-                <p>{message.text}</p>
-              ) : message.failed ? (
-                <p className="chat-failed">{message.failed}</p>
-              ) : (
-                <>
-                  <Streamdown
-                    className="chat-markdown"
-                    mode={streaming === message.id ? "streaming" : "static"}
-                    isAnimating={streaming === message.id}
-                    plugins={plugins}
-                  >
-                    {message.answer.answer}
-                  </Streamdown>
-                  {streaming === message.id && (
-                    <span className="chat-caret" aria-hidden="true" />
+          ) : (
+            <p>No conversations for this run.</p>
+          )}
+        </div>
+      </nav>
+      <div className="chat-main">
+        <div
+          className="chat-thread"
+          ref={scroller}
+          role="log"
+          aria-live="polite"
+          aria-label="Conversation"
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            pinned.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight <
+              24;
+          }}
+        >
+          {thread.length === 0 && !pending && (
+            <div className="chat-empty">
+              {!chatEnabled && (
+                <p className="muted">Answers use recorded replay evidence.</p>
+              )}
+              <ul className="chat-suggestions">
+                {suggestions(run).map((question) => (
+                  <li key={question}>
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => void ask(question)}
+                    >
+                      {question}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <AnimatePresence initial={false}>
+            {thread.map((message, index) => {
+              const previous = thread[index - 1];
+              const latestAnswer =
+                message.role === "analyst" && index === thread.length - 1;
+              const copyText =
+                message.role === "user" ? message.text : message.answer.answer;
+              const isStreaming = streaming === message.id;
+              return (
+                <motion.div
+                  key={message.id}
+                  className={`chat-message ${message.role}`}
+                  initial={reduce ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, ease: "easeOut" }}
+                >
+                  {message.role === "user" ? (
+                    <p className="chat-prompt">{message.text}</p>
+                  ) : message.failed ? (
+                    <p className="chat-failed">{message.failed}</p>
+                  ) : (
+                    <>
+                      <Streamdown
+                        className="chat-markdown"
+                        mode={isStreaming ? "streaming" : "static"}
+                        isAnimating={isStreaming}
+                        plugins={plugins}
+                      >
+                        {message.answer.answer}
+                      </Streamdown>
+                      {isStreaming && (
+                        <span className="chat-caret" aria-hidden="true" />
+                      )}
+                      {!isStreaming && (
+                        <p className="chat-meta">
+                          {[
+                            message.answer.mode === "model"
+                              ? (message.answer.model ?? "model")
+                              : message.answer.mode === "summary"
+                                ? "recorded summary"
+                                : "fallback",
+                            `${message.answer.durationMs} ms`,
+                            message.answer.usage
+                              ? `${message.answer.usage.input} in / ${message.answer.usage.output} out`
+                              : undefined,
+                            message.answer.reason,
+                          ]
+                            .filter((entry): entry is string => Boolean(entry))
+                            .join(" · ")}
+                        </p>
+                      )}
+                      {message.answer.toolCalls?.length ? (
+                        <ChatTools calls={message.answer.toolCalls} />
+                      ) : null}
+                    </>
                   )}
-                  <p className="chat-meta">
-                    {[
-                      message.answer.mode === "model"
-                        ? (message.answer.model ?? "model")
-                        : message.answer.mode === "summary"
-                          ? "recorded summary"
-                          : "fallback",
-                      `${message.answer.durationMs} ms`,
-                      message.answer.usage
-                        ? `${message.answer.usage.input} in / ${message.answer.usage.output} out`
-                        : undefined,
-                      message.answer.reason,
-                    ]
-                      .filter((entry): entry is string => Boolean(entry))
-                      .join(" · ")}
-                  </p>
-                  {message.answer.toolCalls?.length ? (
-                    <p className="chat-cites">
-                      <span>Based on</span>
-                      {message.answer.toolCalls.map((call) => (
+                  {!isStreaming && (copyText || latestAnswer) && (
+                    <div className="chat-actions">
+                      {copyText && (
+                        <CopyMessage
+                          text={copyText}
+                          label={
+                            message.role === "user"
+                              ? "Copy question"
+                              : "Copy answer"
+                          }
+                        />
+                      )}
+                      {message.role === "user" && (
                         <button
-                          key={call.id}
                           type="button"
+                          disabled={blocked}
                           onClick={() => {
-                            const trace = document.getElementById("trace");
-                            if (trace instanceof HTMLDetailsElement)
-                              trace.open = true;
-                            trace?.scrollIntoView({ block: "nearest" });
-                            trace?.classList.add("flash");
-                            setTimeout(
-                              () => trace?.classList.remove("flash"),
-                              700,
-                            );
+                            setDraft(message.text);
+                            composer.current?.focus();
                           }}
                         >
-                          {call.name}
+                          Reuse question
                         </button>
-                      ))}
-                    </p>
-                  ) : null}
-                </>
-              )}
-            </motion.div>
-          ))}
-        </AnimatePresence>
-        {pending && (
-          <div className="chat-message analyst chat-pending" aria-hidden="true">
-            <i />
-            <i />
-            <i />
+                      )}
+                      {latestAnswer && previous?.role === "user" && (
+                        <button
+                          type="button"
+                          disabled={blocked}
+                          onClick={() => void ask(previous.text)}
+                        >
+                          Ask again
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+          {pending && !streaming && (
+            <div
+              className="chat-message analyst chat-pending"
+              aria-hidden="true"
+            >
+              <i />
+              <i />
+              <i />
+            </div>
+          )}
+        </div>
+        <form
+          className="chat-input"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void ask(draft);
+          }}
+        >
+          <label htmlFor="chat-question" className="sr-only">
+            Question about this run
+          </label>
+          <span id="chat-shortcut" className="sr-only">
+            Shift + Enter for a new line
+          </span>
+          <textarea
+            ref={composer}
+            id="chat-question"
+            aria-describedby="chat-shortcut"
+            value={draft}
+            rows={2}
+            maxLength={300}
+            placeholder={
+              limit
+                ? "Question limit reached for this run."
+                : "Ask about this run…"
+            }
+            disabled={blocked}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void ask(draft);
+              } else if (event.key === "Escape") {
+                abort.current?.abort();
+              }
+            }}
+          />
+          <div className="chat-compose-actions">
+            <details className="chat-context">
+              <summary
+                title="Run details"
+                aria-label={`${scenario} run details`}
+              >
+                {scenario}
+              </summary>
+              <div className="chat-run-card">
+                <strong>{scenario}</strong>
+                <dl>
+                  <dt>Run ID</dt>
+                  <dd>{run.id}</dd>
+                  <dt>Verdict</dt>
+                  <dd>{run.status}</dd>
+                  <dt>{repositoryOf(run) ? "Repository" : "Source"}</dt>
+                  <dd>{runScope(run)}</dd>
+                  {watchedRepos.length > 0 && (
+                    <>
+                      <dt>Watching</dt>
+                      <dd>{watchedRepos.join(", ")}</dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            </details>
+            {pending ? (
+              <button
+                className="chat-send chat-stop"
+                type="button"
+                onClick={() => abort.current?.abort()}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="primary chat-send"
+                aria-label="Send question"
+                disabled={!draft.trim() || blocked}
+              >
+                <svg
+                  aria-hidden="true"
+                  focusable="false"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                >
+                  <path
+                    d="M8 13.5V3M8 3 3.5 7.5M8 3l4.5 4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="square"
+                  />
+                </svg>
+                Send
+              </button>
+            )}
           </div>
+        </form>
+        {error && <p className="chat-error">{error}</p>}
+        {run.status === "Running" && (
+          <p className="chat-note muted">
+            The analyst answers once the verdict is recorded.
+          </p>
         )}
       </div>
-      <form
-        className="chat-input"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void ask(draft);
-        }}
-      >
-        <label htmlFor="chat-question" className="sr-only">
-          Question about this run
-        </label>
-        <textarea
-          id="chat-question"
-          value={draft}
-          rows={2}
-          maxLength={300}
-          placeholder={
-            limit
-              ? "Question limit reached for this run."
-              : "Ask about this run…"
-          }
-          disabled={pending || limit || run.status === "Running"}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void ask(draft);
-            } else if (event.key === "Escape") {
-              abort.current?.abort();
-            }
-          }}
-        />
-        {pending ? (
-          <button type="button" onClick={() => abort.current?.abort()}>
-            Stop
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="primary"
-            disabled={!draft.trim() || limit || run.status === "Running"}
-          >
-            Ask
-          </button>
-        )}
-      </form>
-      {error && <p className="chat-error">{error}</p>}
-      {run.status === "Running" && (
-        <p className="chat-note muted">
-          The analyst answers once the verdict is recorded.
-        </p>
-      )}
     </section>
   );
 }

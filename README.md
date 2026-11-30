@@ -46,6 +46,7 @@
 - [What it does](#what-it-does)
 - [Quickstart](#quickstart)
 - [The console](#the-console)
+- [Screenshots](#screenshots)
 - [Watched repositories](#watched-repositories)
 - [Pull request review](#pull-request-review)
 - [Ask analyst](#ask-analyst)
@@ -130,7 +131,7 @@ boot.
 
 ## The console
 
-Five tabs share one canvas. They are real tabs: `role="tab"`, `aria-selected`,
+Six tabs share one canvas. They are real tabs: `role="tab"`, `aria-selected`,
 arrow/Home/End keys, `#hash` URLs, and per-tab state.
 
 **Overview** is the home view. Four metric cards count replays, verified breaks,
@@ -141,14 +142,17 @@ verdict** panel shows the newest verdict with its failing check, removed and
 added fields and receipt ID, and the planner card shows the active route,
 tool calls, token usage and the **Test model route** probe.
 
-**Runs** is the evidence browser. History sits on the left with an outcome
-filter and a count; the right side carries the selected run's verdict, field
+**Runs** is the evidence browser. History sits on the left with repository and
+outcome filters. The right side carries the selected run's verdict, field
 delta, consumer matrix (`PASS → FAIL` per assertion), a payload diff pinned to
 the assertion's source line, both raw payloads, the issue receipt with its
 GitHub link and evidence export, and the streamed run trace.
 
-**Ask** puts the run in context on the left and a streaming conversation on the
-right. Answers arrive token by token, name the tools they called, and are stored
+**Agents** shows active replays and PR reviews, recent runs, and GitHub delivery
+activity. The local console puts workflow pause, resume, and stop controls here.
+
+**Ask** keeps conversation history on the left and the selected run's analyst
+conversation on the right. Answers stream, show the tools used, and are stored
 with the run.
 
 **Insights** aggregates stored runs in six panels: the run outcomes ring with
@@ -166,6 +170,55 @@ evidence archive download.
 The run trace streams over server-sent events (`GET /api/runs/<id>/events`), so
 the verdict, stage timings and consumer outcomes update from the stream rather
 than from polling.
+
+### Screenshots
+
+The fixture replay shows the five stages from schema comparison through the
+verdict, including the failing legacy check and the verified correction.
+
+![Overview showing replay progression and the verified break and fix](docs/screenshots/replay-overview.png)
+
+<details>
+<summary>Replay duration and run drill-down</summary>
+
+![Replay duration chart with a selected point showing its verdict and field changes](docs/screenshots/replay-duration.png)
+
+</details>
+
+<details>
+<summary>Run history, regression evidence, and issue receipt</summary>
+
+![Run evidence comparing previous and current API checks, with a verified fix and issue receipt](docs/screenshots/run-evidence.png)
+
+</details>
+
+<details>
+<summary>Agent activity and workflow controls</summary>
+
+![Agents view with workflow controls, recent runs, and GitHub delivery status](docs/screenshots/agent-activity.png)
+
+</details>
+
+<details>
+<summary>Ask analyst and tool usage</summary>
+
+![Ask analyst answering a question about watched repositories and showing the tool it used](docs/screenshots/ask-analyst.png)
+
+</details>
+
+<details>
+<summary>Insights and replay metrics</summary>
+
+![Insights showing run outcomes, the duration distribution, and receipt reuse](docs/screenshots/insights.png)
+
+</details>
+
+<details>
+<summary>Watched repositories and checkout status</summary>
+
+![Settings showing watched repositories, local checkout paths, and missing checkout indicators](docs/screenshots/repository-settings.png)
+
+</details>
 
 ## Watched repositories
 
@@ -425,6 +478,14 @@ Scheduled runs go through the same replay engine and the same issue gate, so a
 scheduled break reuses the same receipt, and the active schedule is shown in the
 planner card and in Settings. Schedule is disabled in hosted mode.
 
+In local mode, `POST /api/github/webhook` accepts GitHub deliveries signed
+with `REDPOLL_WEBHOOK_SECRET`. Published releases and default-branch pushes
+trigger the configured fixture replay. Eligible pull request events use the
+watched checkout and its declared profile. `GET /api/webhooks` shows the review
+outcome and links to the run when one was recorded. Redelivering a failed PR
+event queues another review attempt. GitHub writes already in the outbox retry
+independently.
+
 ## CLI reference
 
 Runtime commands talk to `127.0.0.1:${REDPOLL_PORT}` and need `pnpm demo`
@@ -581,6 +642,12 @@ that missed. Live model runs are recorded (planner `anthropic/claude-haiku-5.5`
 through OpenRouter, analyst `deepseek/deepseek-v4.1-flash-1017`). A live GitHub
 write is not claimed: pull request review and issue delivery are exercised
 against a mock API until a GitHub App or `REDPOLL_REVIEW_TOKEN` is configured.
+
+## Hands-free behaviour
+
+What runs without a human, what recovers from a crash, and where it is still not
+hands-free is measured in [docs/autonomy.md](docs/autonomy.md) by
+`scripts/audit-autonomy.mjs`.
 
 ## Demo video
 

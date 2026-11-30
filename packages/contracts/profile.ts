@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fieldDelta, object, readJsonObject, responseFields } from "./http.ts";
 
 export type Scalar = string | number | boolean | null;
+export type ProfileStatus = "Break verified" | "No break" | "Inconclusive";
 export type Target = { spec: string; request: string };
 export type Check = { name: string; fields: string[]; equals: Scalar };
 export type Profile = {
@@ -12,6 +13,46 @@ export type Profile = {
   checks: Check[];
 };
 export type DeclaredProfile = Omit<Profile, "previous" | "current">;
+
+/** One declared check replayed against both provider sides. */
+export type ProfileCheckResult = {
+  name: string;
+  previousField: string | null;
+  currentField: string | null;
+  before: boolean;
+  after: boolean;
+  confirmed: boolean;
+};
+
+/** The verdict a declared profile produced, with per-check evidence. */
+export type ProfileReport = {
+  name: string;
+  operation: string;
+  status: ProfileStatus;
+  changes: { removed: string[]; added: string[] };
+  checks: ProfileCheckResult[];
+};
+
+/** The value one declared check observed on each side. */
+export type ProfileObservation = {
+  name: string;
+  previous: unknown;
+  current: unknown;
+};
+
+/** A replayed profile with the payloads and values it actually observed. */
+export type ProfileReplay = {
+  report: ProfileReport;
+  previous: Record<string, unknown>;
+  current: Record<string, unknown>;
+  observations: ProfileObservation[];
+};
+
+/** The schema diff a replay compares, reusable when specs are already read. */
+export type ProfileComparison = {
+  changes: { removed: string[]; added: string[] };
+  signature: string;
+};
 
 function endpoint(value: unknown): URL {
   if (typeof value !== "string")
@@ -112,21 +153,25 @@ export async function loadProfile(path: string): Promise<Profile> {
 export function profileTargets(
   base: string,
   scenario: string,
+  sample = "shipments/demo",
 ): Pick<Profile, "previous" | "current"> {
   const spec = (version: string) => `${base}/${version}/openapi.json`;
   return {
     previous: {
       spec: spec("previous"),
-      request: `${base}/previous/shipments/demo`,
+      request: `${base}/previous/${sample}`,
     },
     current: {
       spec: spec(scenario),
-      request: `${base}/${scenario}/shipments/demo`,
+      request: `${base}/${scenario}/${sample}`,
     },
   };
 }
 
-export async function compareProfile(profile: Profile, signal: AbortSignal) {
+export async function compareProfile(
+  profile: Profile,
+  signal: AbortSignal,
+): Promise<ProfileComparison> {
   const [oldSpec, newSpec] = await Promise.all([
     readJsonObject(profile.previous.spec, signal),
     readJsonObject(profile.current.spec, signal),
@@ -142,17 +187,24 @@ export async function compareProfile(profile: Profile, signal: AbortSignal) {
   };
 }
 
-export async function checkProfile(
+/**
+ * Replay every declared check and keep the payloads that were actually read.
+ *
+ * Observations are returned separately from the report: CLI output and GitHub
+ * comments consume the report, while the run console and PR evidence need the
+ * values the provider returned rather than the names of the fields it read.
+ */
+export async function replayProfile(
   profile: Profile,
   signal: AbortSignal,
-  comparison?: Awaited<ReturnType<typeof compareProfile>>,
-) {
+  comparison?: ProfileComparison,
+): Promise<ProfileReplay> {
   const [{ changes }, previous, current] = await Promise.all([
     comparison ?? compareProfile(profile, signal),
     readJsonObject(profile.previous.request, signal),
     readJsonObject(profile.current.request, signal),
   ]);
-  const checks = profile.checks.map(({ name, fields, equals }) => {
+  const played = profile.checks.map(({ name, fields, equals }) => {
     const previousField = fields.find((field) =>
       Object.hasOwn(previous, field),
     );
@@ -168,24 +220,45 @@ export async function checkProfile(
       changes.removed.includes(previousField) &&
       !Object.hasOwn(current, previousField);
     return {
-      name,
-      previousField: previousField ?? null,
-      currentField: currentField ?? null,
-      before,
-      after,
-      confirmed,
+      check: {
+        name,
+        previousField: previousField ?? null,
+        currentField: currentField ?? null,
+        before,
+        after,
+        confirmed,
+      },
+      observation: {
+        name,
+        previous: previousField === undefined ? null : previous[previousField],
+        current: currentField === undefined ? null : current[currentField],
+      },
     };
   });
+  const checks = played.map(({ check }) => check);
   const status = checks.some(({ confirmed }) => confirmed)
     ? "Break verified"
     : checks.every(({ before, after }) => before && after)
       ? "No break"
       : "Inconclusive";
   return {
-    name: profile.name,
-    operation: profile.operation,
-    status,
-    changes,
-    checks,
+    report: {
+      name: profile.name,
+      operation: profile.operation,
+      status,
+      changes,
+      checks,
+    },
+    previous,
+    current,
+    observations: played.map(({ observation }) => observation),
   };
+}
+
+export async function checkProfile(
+  profile: Profile,
+  signal: AbortSignal,
+  comparison?: ProfileComparison,
+): Promise<ProfileReport> {
+  return (await replayProfile(profile, signal, comparison)).report;
 }

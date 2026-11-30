@@ -10,20 +10,26 @@
     <script src="/runtime.js" defer></script>
   </head>
   <body data-tab="overview">
+    <!-- One definition of the monogram; the header and the footer both use it. -->
+    <svg class="brand-sprite" aria-hidden="true" focusable="false">
+      <symbol id="redpoll-mark" viewBox="0 0 512 512">
+        <rect width="512" height="512" fill="#0a0b0c" />
+        <path d="M136 116h54v238h-54z" fill="#edecea" />
+        <rect x="136" y="362" width="54" height="34" fill="#e3b878" />
+        <path
+          d="M190 116h122l44 44v68l-44 44H190v-48h100l16-16v-28l-16-16H190z"
+          fill="#edecea"
+        />
+        <path d="M242 272h60l84 124h-60z" fill="#edecea" />
+        <rect x="332" y="92" width="68" height="68" fill="#0a0b0c" />
+        <rect x="340" y="100" width="52" height="52" fill="#ff7578" />
+      </symbol>
+    </svg>
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="#overview" aria-label="Redpoll home">
-          <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
-            <rect width="512" height="512" fill="#0a0b0c" />
-            <path d="M136 116h54v238h-54z" fill="#edecea" />
-            <rect x="136" y="362" width="54" height="34" fill="#e3b878" />
-            <path
-              d="M190 116h122l44 44v68l-44 44H190v-48h100l16-16v-28l-16-16H190z"
-              fill="#edecea"
-            />
-            <path d="M242 272h60l84 124h-60z" fill="#edecea" />
-            <rect x="332" y="92" width="68" height="68" fill="#0a0b0c" />
-            <rect x="340" y="100" width="52" height="52" fill="#ff7578" />
+          <svg class="brand-mark" aria-hidden="true" focusable="false">
+            <use href="#redpoll-mark"></use>
           </svg>
           Redpoll
         </a>
@@ -48,6 +54,17 @@
             tabindex="-1"
           >
             Runs <span class="tab-count" id="tab-runs-count">0</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-agents"
+            data-tab="agents"
+            aria-controls="panel-agents"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Agents
           </button>
           <button
             type="button"
@@ -138,6 +155,11 @@
         role="tabpanel"
         aria-labelledby="tab-overview"
       >
+        <section
+          class="panel pipeline"
+          id="pipeline"
+          aria-label="Replay progression"
+        ></section>
         <section id="stats" aria-label="Replay metrics"></section>
         <div id="observatory"></div>
         <div class="overview-panels">
@@ -176,8 +198,6 @@
             </div>
           </section>
         </div>
-        <section id="pipeline" aria-label="Replay stages" hidden></section>
-
         <section
           class="panel roadmap"
           id="roadmap"
@@ -245,19 +265,29 @@
               <span class="chart-window" id="history-count"></span>
             </header>
             <div class="history-body">
-              <label for="history-filter" class="sr-only">Filter runs</label>
-              <select id="history-filter">
-                <option value="">All runs</option>
-                <option>Break verified</option>
-                <option>No break</option>
-                <option>Inconclusive</option>
-                <option>Stopped</option>
-              </select>
+              <div class="history-filters">
+                <label for="history-repository">Repository</label>
+                <select id="history-repository">
+                  <option value="all">All repositories</option>
+                  <option value="fixture">Standalone fixtures</option>
+                </select>
+                <label for="history-filter">Outcome</label>
+                <select id="history-filter">
+                  <option value="">All outcomes</option>
+                  <option>Break verified</option>
+                  <option>No break</option>
+                  <option>Inconclusive</option>
+                  <option>Stopped</option>
+                </select>
+              </div>
               <ul id="history"></ul>
             </div>
           </section>
 
           <div class="workspace">
+            <p class="panel empty" id="filtered-run-empty" hidden>
+              Select a run from the filtered history to view its evidence.
+            </p>
             <section class="panel" id="report" aria-labelledby="report-title">
               <header class="panel-heading">
                 <div>
@@ -273,6 +303,16 @@
               <div id="finding" hidden>
                 <div class="change-summary" id="delta" hidden></div>
                 <p id="verdict-detail" class="notice" hidden></p>
+                <div class="fix-evidence" id="fix" hidden>
+                  <p class="fix-heading">
+                    <strong id="fix-verdict"></strong>
+                    <span id="fix-reason"></span>
+                  </p>
+                  <p class="fix-paths" id="fix-paths"></p>
+                  <a id="fix-source" href="/source/corrected-consumers.ts"
+                    >Read corrected consumer source</a
+                  >
+                </div>
                 <table id="matrix" aria-label="Consumer results">
                   <thead>
                     <tr>
@@ -341,24 +381,40 @@
 
       <section
         class="tab-panel"
+        id="panel-agents"
+        role="tabpanel"
+        aria-labelledby="tab-agents"
+        hidden
+      >
+        <section class="panel agent-command" aria-labelledby="agent-title">
+          <header class="panel-heading">
+            <div>
+              <h2 id="agent-title">Agent activity</h2>
+              <p id="workflow-status" role="status">
+                Connecting to the runtime.
+              </p>
+            </div>
+            <div id="workflow-controls" class="agent-actions" hidden>
+              <button type="button" id="workflow-toggle">Pause workflow</button>
+              <button type="button" id="workflow-stop">Stop workflow</button>
+            </div>
+          </header>
+        </section>
+        <div id="agents-activity"></div>
+      </section>
+
+      <section
+        class="tab-panel"
         id="panel-ask"
         role="tabpanel"
         aria-labelledby="tab-ask"
         hidden
       >
-        <div class="ask-grid">
-          <section class="panel" aria-labelledby="ask-run-title">
-            <header class="panel-heading">
-              <div>
-                <h2 id="ask-run-title">Run in context</h2>
-                <p>
-                  The analyst answers from this run and the watched project.
-                </p>
-              </div>
-            </header>
-            <dl class="settings-list" id="ask-run"></dl>
-          </section>
-          <section id="chat" class="ask-chat"></section>
+        <div class="ask-layout">
+          <p id="ask-empty" class="muted">
+            Run a replay or select a run to ask about its evidence.
+          </p>
+          <div id="chat" hidden></div>
         </div>
       </section>
 
@@ -528,6 +584,22 @@ REDPOLL_COMPATIBLE_API_KEY=ollama</pre>
               </div>
               <div class="setting-row">
                 <div>
+                  <label for="pref-pace">Replay pace</label>
+                  <p class="muted">
+                    A replay finishes in milliseconds. This is how fast the
+                    console walks its recorded steps, not runtime speed.
+                  </p>
+                </div>
+                <select id="pref-pace">
+                  <option value="fast">Fast · 0.3 s per step</option>
+                  <option value="normal">Normal · 0.6 s per step</option>
+                  <option value="slow">Slow · 1.2 s per step</option>
+                  <option value="step">Step · 2.5 s per step</option>
+                  <option value="instant">Instant · no walk</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
                   <label for="pref-scenario">Default scenario</label>
                   <p class="muted">Preselected when the console loads.</p>
                 </div>
@@ -572,7 +644,9 @@ REDPOLL_COMPATIBLE_API_KEY=ollama</pre>
 
       <footer class="site-footer">
         <div class="footer-identity">
-          <span class="brand-mark" aria-hidden="true">r</span>
+          <svg class="brand-mark" aria-hidden="true" focusable="false">
+            <use href="#redpoll-mark"></use>
+          </svg>
           <div>
             <strong>Redpoll</strong>
             <p>Agentware / Developer Workflow</p>
@@ -580,6 +654,7 @@ REDPOLL_COMPATIBLE_API_KEY=ollama</pre>
         </div>
         <nav aria-label="Footer">
           <a href="#runs">Runs</a>
+          <a href="#agents">Agents</a>
           <a href="#insights">Insights</a>
           <a href="#settings">Settings</a>
           <a href="#overview"

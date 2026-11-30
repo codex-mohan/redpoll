@@ -10,6 +10,7 @@
     "redpoll": "node apps/cli/redpoll.ts",
     "demo": "pnpm build:web && node --env-file-if-exists=.env apps/runtime/server.ts",
     "dev": "pnpm demo",
+    "dev:watch": "node scripts/dev.mjs",
     "test": "pnpm build:web && node --test tests/*.test.mjs",
     "test:e2e": "pnpm build:web && node node_modules/@playwright/test/cli.js test",
     "trap-pack": "node --test tests/trap-pack.test.mjs",

@@ -13,20 +13,24 @@ import {
   accent,
   duration,
   elapsed,
+  identityAccents,
+  identityOf,
   median,
   metrics,
+  offset,
+  repositoryOf,
   stages,
   stamp,
   tone,
 } from "./metrics.ts";
 import { mount } from "./mount.ts";
 import { motionMode } from "./prefs.ts";
-import type { Names, PickRun, Run } from "./types.ts";
+import type { Names, PickRun, Run, StageId } from "./types.ts";
 
 /** Overview: the live replay story for the selected run. */
 
 function AnimatedNumber({ value }: { value: number }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotion() || motionMode() === "always";
   const raw = useMotionValue(value);
   const text = useTransform(raw, (current: number) =>
     Math.round(current).toLocaleString(),
@@ -117,42 +121,167 @@ function Stats({ recent }: { recent: readonly Run[] }) {
 }
 
 /**
- * The stage progression is no longer part of Overview: the Runs tab owns the
- * run trace. The list stays rendered inside the hidden #pipeline because the
- * console spec reads the five completed stage states from this DOM.
+ * Evidence behind one stage, taken from the same projection the console walks.
+ * Returns nothing until the stage is reached, so a later stage can never show
+ * a result the recording has not produced yet.
+ */
+function StageEvidence({ stage, run }: { stage: StageId; run: Run }) {
+  if (stage === "compare") {
+    if (!run.changes) return null;
+    return (
+      <span className="stage-fields">
+        <span className="field-field field-removed">
+          − {run.changes.removed.join(", ") || "none"}
+        </span>
+        <span className="field-field field-added">
+          + {run.changes.added.join(", ") || "none"}
+        </span>
+      </span>
+    );
+  }
+  if (stage === "plan") {
+    if (!run.plan) return null;
+    return (
+      <span className="stage-checks">
+        {run.plan.order.map((id) => {
+          const name = run.probes.find((probe) => probe.id === id)?.name ?? id;
+          return (
+            <span className="stage-check" key={id}>
+              {name}
+            </span>
+          );
+        })}
+        <span className="stage-note">planner {run.plan.source}</span>
+      </span>
+    );
+  }
+  if (stage === "before" || stage === "after") {
+    const results = run.probes.filter((probe) => probe[stage]);
+    if (!results.length) return null;
+    return (
+      <span className="stage-checks">
+        {results.map((probe) => {
+          const result = probe[stage];
+          return (
+            <span
+              className="stage-check"
+              key={probe.id}
+              data-pass={result?.passed ? "yes" : "no"}
+            >
+              <b>{result?.passed ? "PASS" : "FAIL"}</b> {probe.name}
+              <em>{String(result?.actual ?? "missing")}</em>
+            </span>
+          );
+        })}
+      </span>
+    );
+  }
+  return (
+    <span className="stage-checks">
+      <span
+        className="stage-check stage-verdict"
+        data-pass={run.status === "Break verified" ? "no" : "yes"}
+      >
+        <b>{run.status}</b>
+      </span>
+      {run.fix && (
+        <span
+          className="stage-check"
+          data-pass={run.fix.status === "Fix verified" ? "yes" : "no"}
+        >
+          <b>{run.fix.status}</b> corrected consumer
+        </span>
+      )}
+      <span className="stage-note">
+        {run.issue ? `receipt ${run.issue.id}` : "no issue receipt"}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The recorded five-stage sequence. A replay takes tens of milliseconds, so the
+ * caller walks the recorded events and this panel renders exactly the stages
+ * reached so far, each with the offset it was actually recorded at and the
+ * evidence that stage produced. No stage is marked "Now" once the recording
+ * ends, and nothing is interpolated.
  */
 function Stages({ run }: { run?: Run }) {
-  const steps = stages.map(([id, label, legacy]) => ({
-    id,
-    label,
-    done: Boolean(
-      run?.events.find((entry) =>
-        entry.stage ? entry.stage === id : legacy.test(entry.message),
-      ),
-    ),
-  }));
-  const active =
-    run?.status === "Running" ? steps.findIndex(({ done }) => !done) : -1;
+  const steps = stages.map(([id, label, legacy]) => {
+    const found = run?.events.findIndex((entry) =>
+      entry.stage ? entry.stage === id : legacy.test(entry.message),
+    );
+    return { id, label, index: found === undefined ? -1 : found };
+  });
+  const completed = steps.filter(({ index }) => index >= 0).length;
+  const walking = run?.status === "Running";
+  const message =
+    run?.events.at(-1)?.message ??
+    "Run a replay to watch the comparison, plan, both provider sides and the verdict.";
   return (
-    <ol className="stage-grid" aria-label="Replay progression">
-      {steps.map(({ id, label, done }, index) => (
-        <li
-          key={id}
-          data-state={
-            done
+    <div className="pipeline-body">
+      <header className="panel-heading">
+        <div>
+          <h2>Replay progression</h2>
+          <p>
+            Compare → Plan → Previous → Current → Verdict, replayed from the
+            recorded run events.
+          </p>
+        </div>
+        <span className="chart-window">
+          {run ? (walking ? "replaying" : run.status) : "idle"}
+        </span>
+      </header>
+      <ol className="stage-grid" aria-label="Replay progression">
+        {steps.map(({ id, label, index }, position) => {
+          const state =
+            index >= 0
               ? "Complete"
-              : index === active
+              : walking && position === completed
                 ? "Running"
-                : run && run.status !== "Running"
-                  ? "Not reached"
-                  : "Queued"
-          }
-          aria-current={index === active ? "step" : undefined}
-        >
-          {label}
-        </li>
-      ))}
-    </ol>
+                : walking
+                  ? "Queued"
+                  : run
+                    ? "Not reached"
+                    : "Queued";
+          const recorded = run && index >= 0 ? offset(run, index) : undefined;
+          return (
+            <li
+              key={id}
+              data-stage={id}
+              data-state={state}
+              data-visible={index >= 0}
+              aria-current={state === "Running" ? "step" : undefined}
+            >
+              <span className="stage-head">
+                <span className="stage-marker" aria-hidden="true">
+                  {String(position + 1).padStart(2, "0")}
+                </span>
+                <span className="stage-name">{label}</span>
+                <span className="stage-offset">
+                  {recorded === undefined ? "" : `+${Math.round(recorded)} ms`}
+                </span>
+              </span>
+              <span className="stage-state">
+                {state === "Complete"
+                  ? "Done"
+                  : state === "Running"
+                    ? "Now"
+                    : state === "Not reached"
+                      ? "Skipped"
+                      : "Queued"}
+              </span>
+              {run && index >= 0 ? (
+                <StageEvidence run={run} stage={id} />
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="stage-live" aria-live="polite">
+        {message}
+      </p>
+    </div>
   );
 }
 
@@ -165,13 +294,21 @@ type WatchedRepo = {
   edges: number;
 };
 
-function Watched({ repos }: { repos: readonly WatchedRepo[] }) {
+function Watched({
+  repos,
+  recent,
+  accents,
+}: {
+  repos: readonly WatchedRepo[];
+  recent: readonly Run[];
+  accents: Map<string, string>;
+}) {
   return (
     <section className="panel watched-panel" aria-labelledby="watched-title">
       <header className="panel-heading">
         <div>
           <h2 id="watched-title">Watched repositories</h2>
-          <p>Declared profile and indexed graph.</p>
+          <p>Declared profile, indexed graph and the replays it produced.</p>
         </div>
         <span className="chart-window">
           {repos.length ? `${repos.length} watched` : "none"}
@@ -180,21 +317,39 @@ function Watched({ repos }: { repos: readonly WatchedRepo[] }) {
       {repos.length ? (
         <ul className="watched-list">
           {repos.map(
-            ({ repo, profile, profilePresent, graphPresent, nodes, edges }) => (
-              <li key={repo}>
-                <strong>{repo}</strong>
-                <span className="watched-meta">
-                  <span data-state={profilePresent ? "present" : "missing"}>
-                    {profilePresent ? profile : `${profile} not declared`}
+            ({ repo, profile, profilePresent, graphPresent, nodes, edges }) => {
+              const runs = recent.filter((run) => repositoryOf(run) === repo);
+              const last = runs[0];
+              return (
+                <li key={repo}>
+                  <span
+                    className="watched-swatch"
+                    style={
+                      {
+                        "--point": accents.get(repo) ?? "var(--gray)",
+                      } as React.CSSProperties
+                    }
+                    aria-hidden="true"
+                  />
+                  <strong>{repo}</strong>
+                  <span className="watched-meta">
+                    <span data-state={profilePresent ? "present" : "missing"}>
+                      {profilePresent ? profile : `${profile} not declared`}
+                    </span>
+                    <span data-state={graphPresent ? "present" : "missing"}>
+                      {graphPresent
+                        ? `${nodes} nodes · ${edges} edges`
+                        : "graph not indexed"}
+                    </span>
+                    <span data-state={last ? "present" : "missing"}>
+                      {last
+                        ? `${runs.length} ${runs.length === 1 ? "replay" : "replays"} · last ${last.status}`
+                        : "no replays yet"}
+                    </span>
                   </span>
-                  <span data-state={graphPresent ? "present" : "missing"}>
-                    {graphPresent
-                      ? `${nodes} nodes · ${edges} edges`
-                      : "graph not indexed"}
-                  </span>
-                </span>
-              </li>
-            ),
+                </li>
+              );
+            },
           )}
         </ul>
       ) : (
@@ -324,12 +479,14 @@ function Latency({
   names,
   pick,
   locked,
+  accents,
 }: {
   recent: readonly Run[];
   selected?: Run;
   names: Names;
   pick: PickRun;
   locked: boolean;
+  accents: Map<string, string>;
 }) {
   const data = useMemo(
     () =>
@@ -343,14 +500,19 @@ function Latency({
     [recent],
   );
   const marker = median(data.map(({ ms }) => ms));
-  const series = data.map(({ run, ms }) => ({
-    id: run.id,
-    run,
-    value: ms,
-    label: names[run.scenario] ?? run.scenario,
-    caption: `${run.status} · ${duration(ms)} · ${stamp(run.events.at(-1)?.at)}`,
-    stamp: stamp(run.events[0]?.at),
-  }));
+  const series = data.map(({ run, ms }) => {
+    const identity = identityOf(run);
+    return {
+      id: run.id,
+      run,
+      value: ms,
+      label: names[run.scenario] ?? run.scenario,
+      caption: `${run.status} · ${duration(ms)} · ${stamp(run.events.at(-1)?.at)}`,
+      stamp: stamp(run.events[0]?.at),
+      identity,
+      accent: accents.get(identity) ?? "var(--gray)",
+    };
+  });
   return (
     <section className="panel chart-panel" aria-labelledby="duration-title">
       <header className="panel-heading">
@@ -392,6 +554,9 @@ export function renderOverview(
   locked: boolean,
   repos: readonly WatchedRepo[],
 ): void {
+  // One palette for the whole view, so a repository keeps the same accent in
+  // the duration chart and in the watched list.
+  const accents = identityAccents([...recent, ...(selected ? [selected] : [])]);
   mount(
     "stats",
     <MotionConfig reducedMotion={motionMode()}>
@@ -408,6 +573,7 @@ export function renderOverview(
     "observatory",
     <MotionConfig reducedMotion={motionMode()}>
       <Latency
+        accents={accents}
         locked={locked}
         names={names}
         pick={pick}
@@ -419,13 +585,18 @@ export function renderOverview(
   mount(
     "watched",
     <MotionConfig reducedMotion={motionMode()}>
-      <Watched repos={repos} />
+      <Watched accents={accents} recent={recent} repos={repos} />
     </MotionConfig>,
   );
   mount(
     "latest",
     <MotionConfig reducedMotion={motionMode()}>
-      <Latest locked={locked} names={names} pick={pick} run={recent[0]} />
+      <Latest
+        locked={locked}
+        names={names}
+        pick={pick}
+        run={selected?.id === recent[0]?.id ? selected : recent[0]}
+      />
     </MotionConfig>,
   );
 }

@@ -1,6 +1,7 @@
 import { area, curveMonotoneX, line } from "d3-shape";
 import { motion, useReducedMotion } from "framer-motion";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { tone } from "./metrics.ts";
 import type { BarRow, Bucket, Run, SeriesPoint } from "./types.ts";
 import { DEFAULT_CHART_ENTER_TRANSITION } from "./vendor/bklit/animation.ts";
 import { ParentSize } from "./vendor/bklit/chart-parent-size.tsx";
@@ -133,8 +134,14 @@ export function AreaChart({
   const gridMaskId = `area-grid-mask-${uid}`;
   const gridMaskGradId = `area-grid-grad-${uid}`;
   const [hovered, setHovered] = useState<string>();
+  const previous = useRef<ReadonlySet<string>>(new Set());
   const data = series;
   const count = data.length;
+  const signature = data.map(({ id }) => id).join("|");
+  const entering = new Set(
+    data.filter(({ id }) => !previous.current.has(id)).map(({ id }) => id),
+  );
+  previous.current = new Set(data.map(({ id }) => id));
   const scale = ceiling(Math.max(0, ...data.map(({ value }) => value)));
   const ticks = useMemo(() => [scale, scale / 2, 0], [scale]);
   const topPad = 8;
@@ -146,6 +153,15 @@ export function AreaChart({
   };
   const active =
     data.find(({ id }) => id === (hovered ?? selectedId)) ?? data.at(-1);
+  const identities = useMemo(() => {
+    const totals = new Map<string, { accent: string; runs: number }>();
+    for (const point of data) {
+      const entry = totals.get(point.identity);
+      if (entry) entry.runs += 1;
+      else totals.set(point.identity, { accent: point.accent, runs: 1 });
+    }
+    return [...totals].map(([name, value]) => ({ name, ...value }));
+  }, [data]);
 
   return (
     <fieldset
@@ -192,6 +208,13 @@ export function AreaChart({
               const gridScale = Object.assign((v: number) => getY(v), {
                 domain: () => ticks,
               });
+              const tipIndex = data.findIndex(({ id }) => id === hovered);
+              const tip = tipIndex < 0 ? undefined : data[tipIndex];
+              const tipRatio =
+                count <= 1 ? 0.5 : Math.max(0, tipIndex) / (count - 1);
+              const tipY = tip ? (getY(tip.value) / height) * 100 : 0;
+              // The card is ~116 px tall: place it above only when that fits.
+              const tipAbove = tip ? getY(tip.value) >= 128 : true;
 
               return (
                 <>
@@ -271,9 +294,20 @@ export function AreaChart({
                       />
                     </g>
                     <g clipPath={`url(#${clipId})`}>
-                      <path d={fillD} fill={`url(#${gradientId})`} />
+                      <motion.path
+                        key={`fill-${signature}`}
+                        d={fillD}
+                        fill={`url(#${gradientId})`}
+                        initial={reduce ? false : { opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{
+                          duration: reduce ? 0 : 0.35,
+                          ease: "easeOut",
+                        }}
+                      />
                       {count === 1 ? (
-                        <rect
+                        <motion.rect
+                          key={`bar-${signature}`}
                           x={width / 2 - 4}
                           y={getY(data[0]?.value ?? 0)}
                           width={8}
@@ -282,52 +316,157 @@ export function AreaChart({
                             bottomY - getY(data[0]?.value ?? 0),
                           )}
                           fill="var(--series)"
+                          initial={reduce ? false : { opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: reduce ? 0 : 0.35 }}
                         />
                       ) : (
-                        <path
+                        <motion.path
+                          key={`line-${signature}`}
                           d={strokeD}
                           fill="none"
                           stroke="var(--series)"
                           strokeWidth={2}
                           strokeLinecap="round"
                           strokeLinejoin="round"
+                          initial={
+                            reduce ? false : { pathLength: 0, opacity: 0.4 }
+                          }
+                          animate={{ pathLength: 1, opacity: 1 }}
+                          transition={{
+                            duration: reduce ? 0 : 0.4,
+                            ease: "easeOut",
+                          }}
                         />
                       )}
                     </g>
                   </svg>
-                  {data.map(({ id, run, value, label, caption }, index) => (
-                    <motion.button
-                      key={id}
-                      type="button"
-                      className="trend-point"
-                      style={{
-                        left: `${(getX(index) / width) * 100}%`,
-                        top: `${(getY(value) / height) * 100}%`,
+                  {data.map(
+                    (
+                      { id, run, value, label, caption, identity, accent: own },
+                      index,
+                    ) => (
+                      <motion.button
+                        key={id}
+                        type="button"
+                        className="trend-point"
+                        style={
+                          {
+                            left: `${(getX(index) / width) * 100}%`,
+                            top: `${(getY(value) / height) * 100}%`,
+                            "--point": own,
+                          } as React.CSSProperties
+                        }
+                        aria-label={`${identity}, ${label}, ${caption}`}
+                        aria-pressed={selectedId === id}
+                        disabled={locked}
+                        initial={
+                          reduce || !entering.has(id)
+                            ? false
+                            : { opacity: 0, scale: 0.4 }
+                        }
+                        animate={
+                          reduce
+                            ? { opacity: 1, scale: 1 }
+                            : {
+                                left: `${(getX(index) / width) * 100}%`,
+                                top: `${(getY(value) / height) * 100}%`,
+                                opacity: 1,
+                                scale: 1,
+                              }
+                        }
+                        transition={
+                          reduce
+                            ? { duration: 0 }
+                            : {
+                                left: { duration: 0.35, ease: "easeOut" },
+                                top: { duration: 0.35, ease: "easeOut" },
+                                opacity: { duration: 0.35 },
+                                scale: { duration: 0.3 },
+                              }
+                        }
+                        onFocus={() => setHovered(id)}
+                        onBlur={() => setHovered(undefined)}
+                        onMouseEnter={() => setHovered(id)}
+                        onMouseLeave={() => setHovered(undefined)}
+                        onClick={() => onSelect(run)}
+                      >
+                        <span aria-hidden="true" />
+                      </motion.button>
+                    ),
+                  )}
+                  {tip && (
+                    <motion.div
+                      key={`tip-${tip.id}`}
+                      className="trend-tip"
+                      data-side={
+                        tipRatio < 0.2
+                          ? "start"
+                          : tipRatio > 0.8
+                            ? "end"
+                            : "center"
+                      }
+                      data-vertical={tipAbove ? "above" : "below"}
+                      style={
+                        {
+                          left: `${(getX(Math.max(0, tipIndex)) / width) * 100}%`,
+                          top: `${tipY}%`,
+                          "--point": tip.accent,
+                        } as React.CSSProperties
+                      }
+                      initial={reduce ? false : { opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{
+                        duration: reduce ? 0 : 0.14,
+                        ease: "easeOut",
                       }}
-                      aria-label={`${label}, ${caption}`}
-                      aria-pressed={selectedId === id}
-                      disabled={locked}
-                      title={`${label} · ${caption}`}
-                      initial={reduce ? false : { opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: index * 0.02, duration: 0.24 }}
-                      onFocus={() => setHovered(id)}
-                      onBlur={() => setHovered(undefined)}
-                      onMouseEnter={() => setHovered(id)}
-                      onMouseLeave={() => setHovered(undefined)}
-                      onClick={() => onSelect(run)}
+                      aria-hidden="true"
                     >
-                      <span aria-hidden="true" />
-                    </motion.button>
-                  ))}
+                      <span className="trend-tip-head">
+                        <span className="trend-swatch" />
+                        <b>{tip.identity}</b>
+                      </span>
+                      <span className="trend-tip-row">{tip.label}</span>
+                      <span
+                        className={`trend-tip-verdict ${tone(tip.run.status)}`}
+                      >
+                        {tip.run.status}
+                      </span>
+                      <span className="trend-tip-row tnum">
+                        {format(tip.value)} · {tip.stamp}
+                      </span>
+                      {tip.run.changes && (
+                        <span className="trend-tip-fields">
+                          <span className="red">
+                            − {tip.run.changes.removed.join(", ") || "none"}
+                          </span>
+                          <span className="green">
+                            + {tip.run.changes.added.join(", ") || "none"}
+                          </span>
+                        </span>
+                      )}
+                      <span className="trend-tip-hint">
+                        Select to open evidence
+                      </span>
+                    </motion.div>
+                  )}
                   {marker !== undefined && (
-                    <div
+                    <motion.div
                       className="trend-marker"
-                      style={{ top: `${(getY(marker) / height) * 100}%` }}
+                      initial={false}
+                      style={{
+                        top: `${(getY(marker) / height) * 100}%`,
+                      }}
+                      animate={
+                        reduce
+                          ? undefined
+                          : { top: `${(getY(marker) / height) * 100}%` }
+                      }
+                      transition={{ duration: 0.12, ease: "easeOut" }}
                       aria-hidden="true"
                     >
                       <span>median {format(marker)}</span>
-                    </div>
+                    </motion.div>
                   )}
                 </>
               );
@@ -350,6 +489,23 @@ export function AreaChart({
           "Select a point to open its evidence."
         )}
       </p>
+      {identities.length > 1 && (
+        <ul className="trend-legend" aria-label="Ranked points by repository">
+          {identities.map(({ name, accent: own, runs }) => (
+            <li key={name}>
+              <span
+                className="trend-swatch"
+                style={{ "--point": own } as React.CSSProperties}
+                aria-hidden="true"
+              />
+              <span className="trend-legend-name">{name}</span>
+              <span className="trend-legend-count">
+                {runs} {runs === 1 ? "replay" : "replays"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </fieldset>
   );
 }
@@ -371,7 +527,14 @@ export function Histogram({
     <ol className="hist" aria-label={ariaLabel}>
       {buckets.map(({ label, value }, index) => (
         <li key={label} title={`${label}: ${value}`}>
-          <b>{value}</b>
+          <motion.b
+            key={value}
+            initial={reduce ? false : { opacity: 0.4, y: -2 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reduce ? 0 : 0.3 }}
+          >
+            {value}
+          </motion.b>
           <span className="hist-track" aria-hidden="true">
             <motion.i
               initial={reduce ? false : { scaleY: 0 }}
@@ -412,7 +575,14 @@ export function BarRows({
         <li key={id} className={rowTone}>
           <div className="bar-head">
             <span>{label}</span>
-            <b>{format(value)}</b>
+            <motion.b
+              key={`${id}-${value}`}
+              initial={reduce ? false : { opacity: 0.4, y: -2 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reduce ? 0 : 0.3 }}
+            >
+              {format(value)}
+            </motion.b>
           </div>
           <span className="bar-track" aria-hidden="true">
             <motion.i

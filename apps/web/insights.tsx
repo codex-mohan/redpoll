@@ -71,7 +71,7 @@ function Headline({ recent }: { recent: readonly Run[] }) {
 }
 
 function OutcomeRing({ recent }: { recent: readonly Run[] }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotion() || motionMode() === "always";
   const counts = statuses.map(([status, label, style, color]) => ({
     label,
     style,
@@ -83,6 +83,7 @@ function OutcomeRing({ recent }: { recent: readonly Run[] }) {
     ...item,
     maxValue: Math.max(total, 1),
   }));
+  const signature = `${total}:${counts.map(({ value }) => value).join("-")}`;
   return (
     <section className="panel insight-panel" aria-labelledby="ring-title">
       <header className="panel-heading">
@@ -99,6 +100,7 @@ function OutcomeRing({ recent }: { recent: readonly Run[] }) {
           aria-hidden="true"
         >
           <RingChart
+            key={signature}
             data={data}
             size={148}
             baseInnerRadius={40}
@@ -127,7 +129,14 @@ function OutcomeRing({ recent }: { recent: readonly Run[] }) {
             <li key={label}>
               <i className={`tone-${style}`} aria-hidden="true" />
               <span>{label}</span>
-              <b>{value}</b>
+              <motion.b
+                key={value}
+                initial={reduce ? false : { opacity: 0.4, y: -2 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: reduce ? 0 : 0.3 }}
+              >
+                {value}
+              </motion.b>
             </li>
           ))}
         </ul>

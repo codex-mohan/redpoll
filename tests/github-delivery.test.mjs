@@ -9,6 +9,7 @@ import {
   createGitHubDelivery,
   githubConfig,
 } from "../packages/github/delivery.ts";
+import { createWriteSupervisor } from "../packages/github/supervisor.ts";
 
 const settings = {
   repo: "team/sandbox",
@@ -82,6 +83,72 @@ test("ambiguous create reconciles without another POST", async () => {
   );
   assert.equal(creates, 1);
   db.close();
+});
+
+test("a 503 issue create really posts again after an empty marker lookup", async () => {
+  const db = new DatabaseSync(":memory:");
+  const supervisor = createWriteSupervisor(db, {
+    log: () => {},
+    alert: () => {},
+  });
+  let posts = 0;
+  const transport = async (_endpoint, options) => {
+    if (options.method !== "POST") return Response.json([]);
+    posts += 1;
+    return posts === 1
+      ? new Response(null, { status: 503 })
+      : Response.json(remote, { status: 201 });
+  };
+  const adapter = createGitHubDelivery(db, settings, transport, supervisor);
+  try {
+    const first = await supervisor.enqueue({
+      ...adapter.intent(issue),
+      force: true,
+    });
+    assert.equal(first.state, "retry");
+    assert.equal(posts, 1);
+    const retried = await supervisor.retry(`issue:team/sandbox:${issue.id}`);
+    assert.equal(retried.state, "done");
+    assert.equal(posts, 2);
+    assert.deepEqual(retried.value, { url, number: 108, reused: false });
+    assert.equal((await adapter.publish(issue)).state, "delivered");
+    assert.equal(posts, 2);
+  } finally {
+    supervisor.close();
+    db.close();
+  }
+});
+
+test("an accepted issue whose response was lost reconciles by marker", async () => {
+  const db = new DatabaseSync(":memory:");
+  const supervisor = createWriteSupervisor(db, {
+    log: () => {},
+    alert: () => {},
+  });
+  let posts = 0;
+  let accepted = false;
+  const transport = async (_endpoint, options) => {
+    if (options.method !== "POST")
+      return Response.json(accepted ? [remote] : []);
+    posts += 1;
+    accepted = true;
+    throw new Error("connection lost after GitHub accepted the issue");
+  };
+  const adapter = createGitHubDelivery(db, settings, transport, supervisor);
+  try {
+    const first = await supervisor.enqueue({
+      ...adapter.intent(issue),
+      force: true,
+    });
+    assert.equal(first.state, "retry");
+    const retried = await supervisor.retry(`issue:team/sandbox:${issue.id}`);
+    assert.equal(retried.state, "done");
+    assert.deepEqual(retried.value, { url, number: 108, reused: true });
+    assert.equal(posts, 1);
+  } finally {
+    supervisor.close();
+    db.close();
+  }
 });
 
 test("explicit GitHub rejection can be retried", async () => {

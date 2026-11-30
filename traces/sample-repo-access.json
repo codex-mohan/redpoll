@@ -1,0 +1,21 @@
+{
+  "recordedAt": "2026-12-01T16:34:40.000Z",
+  "method": "GitHub App installation token minted with the configured credentials, read-only REST queries",
+  "repository": "codex-mohan/redpoll-demo-service",
+  "private": false,
+  "defaultBranch": "main",
+  "archived": false,
+  "branches": ["bump-provider-v1.5.0", "main"],
+  "workflow": "ci",
+  "recentRuns": [
+    {
+      "branch": "bump-provider-v1.5.0",
+      "workflow": "ci",
+      "conclusion": "failure"
+    },
+    { "branch": "main", "workflow": "ci", "conclusion": "success" }
+  ],
+  "fixedBranch": null,
+  "requestedFixedBranchPractice": "push a fixed branch and record its real CI result",
+  "blocker": "The session instruction explicitly forbids pushing anything. The credentials and repository access are confirmed, but the fixed branch was not pushed and no CI result for it is claimed."
+}

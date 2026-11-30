@@ -21,6 +21,22 @@ const MAX_DRAFT = 600;
 const MAX_ANSWER_TOKENS = 400;
 const MAX_STEPS = 4;
 
+const specEvidence = z.object({
+  hash: z.string(),
+  source: z.enum(["fixture", "snapshot"]),
+  snapshot: z.string().optional(),
+  fetchedAt: z.string(),
+});
+
+const correctionEvidence = z.object({
+  field: z.string(),
+  expected: z.unknown(),
+  actual: z.unknown(),
+  passed: z.boolean(),
+  payloadRef: z.string().optional(),
+  at: z.string().optional(),
+});
+
 type Side = "before" | "after";
 
 export const chatInstructions = [
@@ -44,9 +60,40 @@ export function buildRunDigest(run: Run, project?: ProjectContext): string {
       id: run.id,
       scenario: run.scenario,
       status: run.status,
+      provider: run.provider,
+      operation: run.operation,
       revision: run.revision.slice(0, 12),
       events: run.events.length,
     },
+    specs: run.specs
+      ? {
+          previous: {
+            hash: run.specs.previous.hash.slice(0, 12),
+            source: run.specs.previous.source,
+            snapshot: run.specs.previous.snapshot,
+          },
+          current: {
+            hash: run.specs.current.hash.slice(0, 12),
+            source: run.specs.current.source,
+            snapshot: run.specs.current.snapshot,
+          },
+        }
+      : null,
+    fix: run.fix
+      ? {
+          status: run.fix.status,
+          reason: run.fix.reason.slice(0, 160),
+          consumer: {
+            name: run.fix.consumer.name,
+            expression: run.fix.consumer.expression,
+          },
+          expected: run.fix.expected,
+          previous: run.fix.previous?.passed,
+          brokenCurrent: run.fix.brokenCurrent?.passed,
+          fixedCurrent: run.fix.fixedCurrent?.passed,
+          payloadRef: run.fix.payloads?.current?.ref,
+        }
+      : null,
     changes: run.changes,
     checks: run.probes.map((probe) => ({
       id: probe.id,
@@ -128,7 +175,10 @@ export function createRunTools(run: Run) {
       id: z.string(),
       scenario: z.string(),
       status: z.string(),
+      provider: z.string().optional(),
+      operation: z.string().optional(),
       revision: z.string(),
+      fixStatus: z.string().optional(),
       durationMs: z.number().optional(),
       issueId: z.string().optional(),
       eventCount: z.number(),
@@ -145,7 +195,10 @@ export function createRunTools(run: Run) {
           id: run.id,
           scenario: run.scenario,
           status: run.status,
+          provider: run.provider,
+          operation: run.operation,
           revision: run.revision.slice(0, 12),
+          fixStatus: run.fix?.status,
           durationMs:
             duration !== undefined && Number.isFinite(duration)
               ? duration
@@ -256,7 +309,9 @@ export function createRunTools(run: Run) {
                 result.actual === null || result.actual === undefined
                   ? "missing"
                   : String(result.actual),
-              keys: Object.keys(result.payload).slice(0, 24),
+              keys: result.payload
+                ? Object.keys(result.payload).slice(0, 24)
+                : [],
             }
           : undefined;
       return track(
@@ -293,10 +348,9 @@ export function createRunTools(run: Run) {
       const result = probe(id)?.[side as Side];
       if (!result)
         return track("payload_field", { id, side, field }, { found: false });
-      const present = Object.hasOwn(result.payload, field);
-      const raw = present
-        ? (result.payload as Record<string, unknown>)[field]
-        : undefined;
+      const payload = result.payload;
+      const present = payload !== undefined && Object.hasOwn(payload, field);
+      const raw = present && payload ? payload[field] : undefined;
       return track(
         "payload_field",
         { id, side, field },
@@ -338,6 +392,78 @@ export function createRunTools(run: Run) {
           usage: plan.usage,
           reason: plan.reason,
           cached: plan.cached ?? false,
+        },
+      );
+    },
+  });
+
+  const specDetail = createTool({
+    id: "spec_evidence",
+    description:
+      "Which OpenAPI snapshot each side read: content hash, fixture or pinned snapshot source, snapshot name and fetch time. Payload bodies and URLs are not included.",
+    inputSchema: z.object({}),
+    outputSchema: z.object({
+      present: z.boolean(),
+      previous: specEvidence.optional(),
+      current: specEvidence.optional(),
+    }),
+    execute: async () => {
+      const specs = run.specs;
+      if (!specs) return track("spec_evidence", {}, { present: false });
+      return track(
+        "spec_evidence",
+        {},
+        {
+          present: true,
+          previous: specs.previous,
+          current: specs.current,
+        },
+      );
+    },
+  });
+
+  const fixDetail = createTool({
+    id: "fix_evidence",
+    description:
+      "The corrected-consumer verdict and the observed values it compared against: status, reason, expected value, consumer source and the previous, broken-current and fixed-current evidence. It never includes a provider URL.",
+    inputSchema: z.object({}),
+    outputSchema: z.object({
+      present: z.boolean(),
+      status: z.string().optional(),
+      reason: z.string().optional(),
+      expected: z.unknown().optional(),
+      consumer: z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          expression: z.string(),
+          source: z.string(),
+          revision: z.string(),
+        })
+        .optional(),
+      previous: correctionEvidence.optional(),
+      brokenCurrent: correctionEvidence.optional(),
+      fixedCurrent: correctionEvidence.optional(),
+      payloadRef: z.string().optional(),
+      verifiedAt: z.string().optional(),
+    }),
+    execute: async () => {
+      const fix = run.fix;
+      if (!fix) return track("fix_evidence", {}, { present: false });
+      return track(
+        "fix_evidence",
+        {},
+        {
+          present: true,
+          status: fix.status,
+          reason: fix.reason,
+          expected: fix.expected,
+          consumer: fix.consumer,
+          previous: fix.previous,
+          brokenCurrent: fix.brokenCurrent,
+          fixedCurrent: fix.fixedCurrent,
+          payloadRef: fix.payloads?.current?.ref,
+          verifiedAt: fix.verifiedAt,
         },
       );
     },
@@ -404,6 +530,8 @@ export function createRunTools(run: Run) {
       check_detail: checkDetail,
       payload_field: payloadFields,
       plan_detail: planDetail,
+      spec_evidence: specDetail,
+      fix_evidence: fixDetail,
       search_events: eventSearch,
       issue_draft: issueDraft,
     },
@@ -667,6 +795,8 @@ export function createChatTools(
       check_detail: guard(scoped.tools.check_detail),
       payload_field: guard(scoped.tools.payload_field),
       plan_detail: guard(scoped.tools.plan_detail),
+      spec_evidence: guard(scoped.tools.spec_evidence),
+      fix_evidence: guard(scoped.tools.fix_evidence),
       search_events: guard(scoped.tools.search_events),
       issue_draft: guard(scoped.tools.issue_draft),
       project_overview: guard(wider.tools.project_overview),
@@ -890,7 +1020,7 @@ export function createChatResponder(
         durationMs: Math.round(performance.now() - started),
       };
     const scoped = scope(run);
-    const digest = buildRunDigest(run);
+    const digest = buildRunDigest(run, options.context?.().project);
     let reason = "Model request failed.";
     let attempted = 0;
     for (const { id, model } of models) {

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { createGitHubDelivery } from "../packages/github/delivery.ts";
 import {
   createPullReviewer,
   parsePullUrl,
   renderReview,
 } from "../packages/github/review.ts";
+import { createWriteSupervisor } from "../packages/github/supervisor.ts";
 
 const ref = { owner: "acme", repo: "checkout", number: 7 };
 const headSha = "a".repeat(40);
@@ -353,6 +355,48 @@ test("the comment stays inside GitHub's size limit", () => {
   assert.match(body, /\|\n…truncated$/);
 });
 
+test("spec and correction evidence reach the review comment", async () => {
+  const github = fakeGitHub();
+  await reviewer(github, {
+    replay: async () => ({
+      ...evidence,
+      specs: {
+        previous: {
+          hash: "a".repeat(64),
+          source: "fixture",
+        },
+        current: {
+          hash: "b".repeat(64),
+          source: "snapshot",
+          snapshot: "shipment-shipment-removed-current",
+        },
+      },
+      fix: {
+        status: "Fix verified",
+        reason:
+          "The corrected consumer reads status and passes against the identical current payload.",
+        consumer: {
+          name: "Corrected shipment consumer",
+          expression: "shipment.status",
+          source: "fixtures/corrected-consumers.ts:42 · shipment.status",
+          revision: "c".repeat(64),
+        },
+        expected: "in_transit",
+      },
+    }),
+  }).review(ref);
+  const body = github.state.comments[0].body;
+  assert.match(
+    body,
+    /Specs: previous `a{12}` \(fixture\) → current `b{12}` \(snapshot `shipment-shipment-removed-current`\)\./,
+  );
+  assert.match(
+    body,
+    /Correction \(Corrected shipment consumer\): \*\*Fix verified\*\* — The corrected consumer reads status/,
+  );
+  assert.match(body, /fixtures\/corrected-consumers\.ts:42/);
+});
+
 test("a rejected comment surfaces the failure", async () => {
   const github = fakeGitHub();
   const request = async (url, init = {}) => {
@@ -364,4 +408,347 @@ test("a rejected comment surfaces the failure", async () => {
     () => reviewer(github, { request }).review(ref),
     /HTTP 403/,
   );
+});
+
+function writeClock() {
+  const now = 0;
+  const timers = [];
+  return {
+    now: () => now,
+    schedule(task, ms) {
+      timers.push({ task, at: now + ms, cancelled: false });
+      return timers.length - 1;
+    },
+    cancel(handle) {
+      if (timers[handle]) timers[handle].cancelled = true;
+    },
+  };
+}
+
+test("a rejected review comment is supervised and reconciled on retry", async () => {
+  const db = new DatabaseSync(":memory:");
+  const time = writeClock();
+  const supervisor = createWriteSupervisor(db, {
+    now: time.now,
+    schedule: time.schedule,
+    cancel: time.cancel,
+    log: () => {},
+    alert: () => {},
+  });
+  const github = fakeGitHub();
+  let failOnce = true;
+  const request = async (url, init = {}) => {
+    if (
+      failOnce &&
+      init.method === "POST" &&
+      url.includes("/issues/7/comments")
+    ) {
+      failOnce = false;
+      return new Response(null, { status: 500 });
+    }
+    return github.request(url, init);
+  };
+  const outcome = await reviewer(github, {
+    database: db,
+    supervisor,
+    request,
+  }).review(ref);
+  assert.equal(outcome.state, "pending");
+  const write = supervisor.list().find(({ kind }) => kind === "comment");
+  assert.equal(write.kind, "comment");
+  assert.equal(write.state, "retry");
+  assert.equal(write.attempts, 1);
+  const retried = await supervisor.retry(write.fingerprint);
+  assert.equal(retried.state, "done");
+  assert.equal(github.state.posted, 1);
+  assert.equal(supervisor.get(write.fingerprint).attempts, 2);
+  assert.equal(
+    supervisor.list().find(({ kind }) => kind === "check").state,
+    "done",
+  );
+});
+
+test("a missing check-run receipt is supervised and retried", async () => {
+  const db = new DatabaseSync(":memory:");
+  const time = writeClock();
+  const supervisor = createWriteSupervisor(db, {
+    now: time.now,
+    schedule: time.schedule,
+    cancel: time.cancel,
+    log: () => {},
+    alert: () => {},
+  });
+  const github = fakeGitHub();
+  let remainingFailures = 1;
+  const request = async (url, init = {}) => {
+    if (
+      remainingFailures > 0 &&
+      init.method === "POST" &&
+      url.endsWith("/check-runs")
+    ) {
+      remainingFailures -= 1;
+      return new Response(null, { status: 500 });
+    }
+    return github.request(url, init);
+  };
+  const outcome = await reviewer(github, {
+    database: db,
+    supervisor,
+    request,
+  }).review(ref);
+  assert.equal(outcome.state, "commented");
+  assert.equal(outcome.checkUrl, undefined);
+  const write = supervisor.list().find(({ kind }) => kind === "check");
+  assert.equal(write.state, "retry");
+  assert.equal(write.attempts, 1);
+  assert.equal((await supervisor.retry(write.fingerprint)).state, "done");
+  assert.equal(github.state.checks.length, 1);
+});
+
+test("a permanent check-run rejection terminates without eight retries", async () => {
+  const db = new DatabaseSync(":memory:");
+  const time = writeClock();
+  const supervisor = createWriteSupervisor(db, {
+    now: time.now,
+    schedule: time.schedule,
+    cancel: time.cancel,
+    log: () => {},
+    alert: () => {},
+  });
+  const github = fakeGitHub();
+  const request = async (url, init = {}) => {
+    if (init.method === "POST" && url.endsWith("/check-runs"))
+      return new Response(null, { status: 403 });
+    return github.request(url, init);
+  };
+  try {
+    const outcome = await reviewer(github, {
+      database: db,
+      supervisor,
+      request,
+    }).review(ref);
+    assert.equal(outcome.state, "commented");
+    assert.equal(outcome.checkUrl, undefined);
+    const check = supervisor.list().find(({ kind }) => kind === "check");
+    assert.equal(check.state, "terminal");
+    assert.equal(check.attempts, 1);
+    assert.match(check.detail, /HTTP 403/);
+  } finally {
+    supervisor.close();
+    db.close();
+  }
+});
+
+test("a missing check run on PATCH is terminal on the first attempt", async () => {
+  const db = new DatabaseSync(":memory:");
+  const time = writeClock();
+  const supervisor = createWriteSupervisor(db, {
+    now: time.now,
+    schedule: time.schedule,
+    cancel: time.cancel,
+    log: () => {},
+    alert: () => {},
+  });
+  const github = fakeGitHub();
+  github.state.checks = [
+    {
+      id: 77,
+      body: {},
+      html_url: "https://github.com/acme/checkout/runs/77",
+    },
+  ];
+  const request = async (url, init = {}) => {
+    if (init.method === "PATCH" && url.includes("/check-runs/77"))
+      return new Response(null, { status: 404 });
+    return github.request(url, init);
+  };
+  try {
+    await reviewer(github, { database: db, supervisor, request }).review(ref);
+    const check = supervisor.list().find(({ kind }) => kind === "check");
+    assert.equal(check.state, "terminal");
+    assert.equal(check.attempts, 1);
+    assert.match(check.detail, /HTTP 404/);
+  } finally {
+    supervisor.close();
+    db.close();
+  }
+});
+
+test("a deleted saved comment is replaced instead of retried forever", async () => {
+  const db = new DatabaseSync(":memory:");
+  const time = writeClock();
+  const supervisor = createWriteSupervisor(db, {
+    now: time.now,
+    schedule: time.schedule,
+    cancel: time.cancel,
+    log: () => {},
+    alert: () => {},
+  });
+  const github = fakeGitHub();
+  reviewer(github, { database: db, supervisor });
+  db.prepare(
+    "INSERT INTO review_comments (repo, number, comment_id, url, fingerprint) VALUES (?, ?, ?, ?, ?)",
+  ).run(
+    "acme/checkout",
+    7,
+    555,
+    "https://github.com/acme/checkout/issues/7#issuecomment-555",
+    "stale-fingerprint",
+  );
+  const request = async (url, init = {}) => {
+    if (init.method === "PATCH" && url.includes("/issues/comments/555"))
+      return new Response(null, { status: 404 });
+    return github.request(url, init);
+  };
+  try {
+    const outcome = await reviewer(github, {
+      database: db,
+      supervisor,
+      request,
+    }).review(ref);
+    assert.equal(outcome.state, "commented");
+    assert.equal(github.state.posted, 1);
+    assert.equal(github.state.patched, 0);
+    const row = db
+      .prepare(
+        "SELECT comment_id FROM review_comments WHERE repo = ? AND number = ?",
+      )
+      .get("acme/checkout", 7);
+    assert.equal(row.comment_id, 900);
+    const write = supervisor.list().find(({ kind }) => kind === "comment");
+    assert.equal(write.state, "done");
+    assert.equal(write.attempts, 1);
+  } finally {
+    supervisor.close();
+    db.close();
+  }
+});
+
+test("an interrupted review recovers its comment, check and verified issue together", async () => {
+  const database = new DatabaseSync(":memory:");
+  const github = fakeGitHub();
+  const settings = {
+    repo: "acme/checkout",
+    token: "test-token",
+    mode: "manual",
+  };
+  const issueUrl = "https://github.com/acme/checkout/issues/12";
+  let outage = true;
+  let issueCount = 0;
+  const request = async (url, init = {}) => {
+    const issues = new URL(url).pathname.endsWith("/issues");
+    if (outage && (issues || init.method === "POST"))
+      return new Response(null, { status: 503 });
+    if (issues) {
+      if (init.method !== "POST") return Response.json([]);
+      issueCount++;
+      return Response.json({ number: 12, html_url: issueUrl }, { status: 201 });
+    }
+    return github.request(url, init);
+  };
+  function configure() {
+    const time = writeClock();
+    const supervisor = createWriteSupervisor(database, {
+      now: time.now,
+      schedule: time.schedule,
+      cancel: time.cancel,
+      log: () => {},
+      alert: () => {},
+    });
+    const delivery = createGitHubDelivery(
+      database,
+      settings,
+      request,
+      supervisor,
+    );
+    const review = reviewer(github, {
+      database,
+      request,
+      supervisor,
+      issueIntent: delivery.intent,
+    });
+    return { supervisor, review };
+  }
+  const first = configure();
+  assert.equal((await first.review.review(ref)).state, "pending");
+  const writes = first.supervisor.list();
+  assert.deepEqual(writes.map(({ kind }) => kind).sort(), [
+    "check",
+    "comment",
+    "issue",
+  ]);
+  assert.ok(writes.every(({ state }) => state === "retry"));
+  first.supervisor.close();
+
+  outage = false;
+  const restarted = configure();
+  await restarted.supervisor.resume();
+  const results = await Promise.all(
+    writes.map(({ fingerprint }) => restarted.supervisor.retry(fingerprint)),
+  );
+  assert.deepEqual(
+    results.map(({ state }) => state),
+    ["done", "done", "done"],
+  );
+  assert.equal(github.state.posted, 1);
+  assert.equal(github.state.checks.length, 1);
+  assert.equal(issueCount, 1);
+  restarted.supervisor.close();
+  database.close();
+});
+
+test("Stop between read-back and write prevents all three GitHub mutations", async () => {
+  const database = new DatabaseSync(":memory:");
+  const github = fakeGitHub();
+  const supervisor = createWriteSupervisor(database, { log: () => {} });
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let lookups = 0;
+  let mutations = 0;
+  const request = async (url, init = {}) => {
+    if (init.method === "POST" || init.method === "PATCH") mutations++;
+    const path = new URL(url).pathname;
+    if (
+      path.endsWith("/issues") ||
+      path.endsWith("/comments") ||
+      path.endsWith("/check-runs")
+    ) {
+      if (++lookups === 3) ready.resolve();
+      await release.promise;
+      return Response.json(
+        path.endsWith("/check-runs") ? { check_runs: [] } : [],
+      );
+    }
+    return github.request(url, init);
+  };
+  const issue = createGitHubDelivery(
+    database,
+    { repo: "acme/checkout", token: "mock", mode: "manual" },
+    request,
+    supervisor,
+  );
+  try {
+    const review = reviewer(github, {
+      database,
+      supervisor,
+      request,
+      issueIntent: issue.intent,
+    });
+    const result = review.review(ref);
+    assert.equal(review.activity()[0].stage, "Reading pull request");
+    await ready.promise;
+    assert.equal(review.activity()[0].stage, "Delivering GitHub actions");
+    supervisor.pause(true);
+    release.resolve();
+    assert.equal((await result).state, "pending");
+    assert.deepEqual(review.activity(), []);
+    assert.equal(mutations, 0);
+    assert.deepEqual(
+      supervisor.list().map(({ state }) => state),
+      ["queued", "queued", "queued"],
+    );
+  } finally {
+    supervisor.close();
+    database.close();
+  }
 });

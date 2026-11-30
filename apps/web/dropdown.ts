@@ -152,7 +152,7 @@ function enhance(select: HTMLSelectElement): void {
       target instanceof Element
         ? target.closest<HTMLElement>('[role="option"]')
         : null;
-    if (!item?.dataset.value) return;
+    if (item?.dataset.value === undefined) return;
     choose(select, item.dataset.value);
     close(true);
   });
