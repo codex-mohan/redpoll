@@ -11,10 +11,13 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
-const script = JSON.parse(readFileSync("demo/script.json", "utf8"));
-const out = "demo/voice2";
+const artifacts =
+  process.env.REDPOLL_DEMO_DIR ?? resolve(homedir(), "redpoll-demo-artifacts");
+const script = JSON.parse(readFileSync(join(artifacts, "script.json"), "utf8"));
+const out = join(artifacts, "voice2");
 mkdirSync(out, { recursive: true });
 
 const python = process.env.PYTHON ?? "python";

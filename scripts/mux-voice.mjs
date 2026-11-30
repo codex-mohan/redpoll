@@ -13,7 +13,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = "demo";
+const dir = process.env.REDPOLL_DEMO_DIR
+  ? resolve(process.env.REDPOLL_DEMO_DIR)
+  : resolve(homedir(), "redpoll-demo-artifacts");
 const master = join(dir, "master.mp4");
 const voiced = join(dir, "redpoll-demo-voice.mp4");
 

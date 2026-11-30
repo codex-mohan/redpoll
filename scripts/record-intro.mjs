@@ -8,10 +8,14 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
 
-const dir = resolve("demo");
+const dir = process.env.REDPOLL_DEMO_DIR
+  ? resolve(process.env.REDPOLL_DEMO_DIR)
+  : resolve(homedir(), "redpoll-demo-artifacts");
+const introFile = resolve("demo/intro.html");
 mkdirSync(dir, { recursive: true });
 
 // The animation timeline is authored in the page; these are narration cues in
@@ -30,7 +34,7 @@ const context = await browser.newContext({
   recordVideo: { dir, size: { width: 1920, height: 1080 } },
 });
 const page = await context.newPage();
-await page.goto(`file:///${join(dir, "intro.html").replaceAll("\\", "/")}`);
+await page.goto(`file:///${introFile.replaceAll("\\", "/")}`);
 await page.waitForTimeout(30000);
 const video = page.video();
 await context.close();

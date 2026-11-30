@@ -19,14 +19,16 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
 
 const port = 4198;
 const origin = `http://127.0.0.1:${port}`;
 const data = mkdtempSync(join(tmpdir(), "redpoll-demo-"));
-const videoDir = resolve("demo");
+const videoDir = process.env.REDPOLL_DEMO_DIR
+  ? resolve(process.env.REDPOLL_DEMO_DIR)
+  : resolve(homedir(), "redpoll-demo-artifacts");
 mkdirSync(videoDir, { recursive: true });
 
 const manifest = (() => {

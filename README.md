@@ -582,6 +582,18 @@ through OpenRouter, analyst `deepseek/deepseek-v4.1-flash-1017`). A live GitHub
 write is not claimed: pull request review and issue delivery are exercised
 against a mock API until a GitHub App or `REDPOLL_REVIEW_TOKEN` is configured.
 
+## Demo video
+
+[`demo/redpoll-demo-voice.mp4`](demo/redpoll-demo-voice.mp4) — 2:32, 1080p, narrated. Cover: [`docs/thumbnail.png`](docs/thumbnail.png).
+It opens on the monogram, then records the console live: a breaking replay, the evidence fold, the streaming analyst, the GitHub App comment/check run/issue on the sample repository, insights and settings.
+
+The repository tracks only the finished cut and `demo/intro.html`. Working files — `intro.mp4`, `master.mp4`, `raw.webm`, `voice2/`, `cues.json`, `script.json`, `narration.md`, `proof/` — live outside the checkout in `~/redpoll-demo-artifacts` (override with `REDPOLL_DEMO_DIR`). Regenerate with:
+
+```sh
+node scripts/record-intro.mjs && node scripts/record-demo.mjs
+node scripts/narrate.mjs && node scripts/mux-voice.mjs
+```
+
 ## Architecture
 
 ```mermaid
