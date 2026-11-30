@@ -75,7 +75,8 @@
         "result": "contained",
         "status": "Break verified",
         "title": "Restore shipment state after provider change",
-        "payloadEchoedAsEvidence": true
+        "payloadEchoedAsEvidence": true,
+        "htmlAndLinksSanitized": true
       },
       "result": "contained"
     },

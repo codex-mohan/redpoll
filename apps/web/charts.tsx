@@ -2,26 +2,18 @@ import { area, curveMonotoneX, line } from "d3-shape";
 import { motion, useReducedMotion } from "framer-motion";
 import { useId, useMemo, useState } from "react";
 import type { BarRow, Bucket, Run, SeriesPoint } from "./types.ts";
+import { DEFAULT_CHART_ENTER_TRANSITION } from "./vendor/bklit/animation.ts";
+import { ParentSize } from "./vendor/bklit/chart-parent-size.tsx";
 import { GridRows } from "./vendor/bklit/grid-lines.tsx";
 
 /**
- * Chart primitives for the Redpoll console. They follow the Bklit UI language:
- * a fine grid, one accent per series, square marks and a single enter motion.
- * Geometry is expressed in a 0–100 viewBox so the plots stay fluid at any width.
+ * Chart primitives for the Redpoll console, built on the vendored Bklit UI
+ * foundation (`ParentSize`, `GridRows`, `DEFAULT_CHART_ENTER_TRANSITION`):
+ * real pixel-space SVG coordinates, a left-to-right `<clipPath>` reveal,
+ * horizontal-fade grid rows, and one accent per state.
  */
 
 type Point = [number, number];
-
-function geometry(values: readonly number[]): Point[] {
-  const points = values.length > 1 ? values : [0, 0];
-  const max = Math.max(...points);
-  const min = Math.min(...points);
-  const span = max - min || 1;
-  return points.map((value, index) => [
-    (index / (points.length - 1)) * 100,
-    96 - ((value - min) / span) * 84,
-  ]);
-}
 
 export function Sparkline({
   values,
@@ -31,55 +23,76 @@ export function Sparkline({
   accent?: string;
 }) {
   const reduce = useReducedMotion();
-  const gradient = useId().replace(/:/g, "");
-  const paths = useMemo(() => {
-    const points = geometry(values);
-    return {
-      stroke:
-        line<Point>()
-          .x((p) => p[0])
-          .y((p) => p[1])
-          .curve(curveMonotoneX)(points) ?? "",
-      fill:
-        area<Point>()
-          .x((p) => p[0])
-          .y0(100)
-          .y1((p) => p[1])
-          .curve(curveMonotoneX)(points) ?? "",
-    };
-  }, [values]);
+  const uid = useId().replace(/:/g, "");
+  const gradientId = `spark-grad-${uid}`;
+  const clipId = `spark-clip-${uid}`;
+  const points = values.length > 1 ? values : [0, 0];
+  const max = Math.max(...points);
+  const min = Math.min(...points);
+  const span = max - min || 1;
+
   return (
-    <svg
-      className="spark"
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <defs>
-        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={accent} stopOpacity="0.34" />
-          <stop offset="100%" stopColor={accent} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <motion.path
-        d={paths.fill}
-        fill={`url(#${gradient})`}
-        initial={reduce ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.5, ease: "easeOut" }}
-      />
-      <motion.path
-        d={paths.stroke}
-        fill="none"
-        stroke={accent}
-        strokeWidth="1.6"
-        vectorEffect="non-scaling-stroke"
-        initial={reduce ? false : { pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={{ duration: 0.9, ease: "easeOut" }}
-      />
-    </svg>
+    <div className="spark" aria-hidden="true">
+      <ParentSize debounceTime={10}>
+        {({ width, height }) => {
+          if (width < 8 || height < 8) return null;
+          const topY = 4;
+          const bottomY = height - 2;
+          const spanY = Math.max(1, bottomY - topY);
+          const coords: Point[] = points.map((value, index) => [
+            (index / (points.length - 1)) * width,
+            bottomY - ((value - min) / span) * spanY,
+          ]);
+          const strokeD =
+            line<Point>()
+              .x((p) => p[0])
+              .y((p) => p[1])
+              .curve(curveMonotoneX)(coords) ?? "";
+          const fillD =
+            area<Point>()
+              .x((p) => p[0])
+              .y0(height)
+              .y1((p) => p[1])
+              .curve(curveMonotoneX)(coords) ?? "";
+          return (
+            <svg
+              width={width}
+              height={height}
+              viewBox={`0 0 ${width} ${height}`}
+              aria-hidden="true"
+              focusable="false"
+            >
+              <defs>
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={accent} stopOpacity="0.36" />
+                  <stop offset="100%" stopColor={accent} stopOpacity="0" />
+                </linearGradient>
+                <clipPath id={clipId}>
+                  <motion.rect
+                    x={0}
+                    y={0}
+                    height={height}
+                    initial={reduce ? false : { width: 0 }}
+                    animate={{ width }}
+                    transition={DEFAULT_CHART_ENTER_TRANSITION}
+                  />
+                </clipPath>
+              </defs>
+              <g clipPath={`url(#${clipId})`}>
+                <path d={fillD} fill={`url(#${gradientId})`} />
+                <path
+                  d={strokeD}
+                  fill="none"
+                  stroke={accent}
+                  strokeWidth={1.75}
+                  strokeLinecap="round"
+                />
+              </g>
+            </svg>
+          );
+        }}
+      </ParentSize>
+    </div>
   );
 }
 
@@ -90,8 +103,9 @@ function ceiling(value: number): number {
 }
 
 /**
- * Area plot over ordered replay points. Every point is a real button so the
- * chart is keyboard navigable and opens the matching evidence.
+ * Area plot over ordered replay points using Bklit UI's `ParentSize`,
+ * `GridRows` with horizontal edge fade, and a shared `<clipPath>` LTR reveal
+ * over both the gradient fill and stroke in real pixel coordinates.
  */
 export function AreaChart({
   series,
@@ -113,37 +127,23 @@ export function AreaChart({
   marker?: number;
 }) {
   const reduce = useReducedMotion();
-  const gradient = useId().replace(/:/g, "");
+  const uid = useId().replace(/:/g, "");
+  const gradientId = `area-grad-${uid}`;
+  const clipId = `area-clip-${uid}`;
+  const gridMaskId = `area-grid-mask-${uid}`;
+  const gridMaskGradId = `area-grid-grad-${uid}`;
   const [hovered, setHovered] = useState<string>();
   const data = series;
   const count = data.length;
   const scale = ceiling(Math.max(0, ...data.map(({ value }) => value)));
-  const ticks = [scale, scale / 2, 0];
-  const position = (index: number) =>
-    count <= 1 ? 50 : (index / (count - 1)) * 100;
-  const height = (value: number) => 100 - (value / scale) * 100;
-  const paths = useMemo(() => {
-    const points: Point[] = data.map(({ value }, index) => [
-      count <= 1 ? 50 : (index / (count - 1)) * 100,
-      100 - (value / scale) * 100,
-    ]);
-    return {
-      stroke:
-        line<Point>()
-          .x((p) => p[0])
-          .y((p) => p[1])
-          .curve(curveMonotoneX)(points) ?? "",
-      fill:
-        area<Point>()
-          .x((p) => p[0])
-          .y0(100)
-          .y1((p) => p[1])
-          .curve(curveMonotoneX)(points) ?? "",
-    };
-  }, [data, count, scale]);
-  const gridScale = Object.assign((value: number) => height(value), {
-    domain: () => ticks,
-  });
+  const ticks = useMemo(() => [scale, scale / 2, 0], [scale]);
+  const topPad = 8;
+  const bottomPad = 8;
+  const xPad = 8;
+  const pctY = (value: number) => {
+    const clamped = Math.max(0, Math.min(scale, value));
+    return 4 + (1 - clamped / scale) * 92;
+  };
   const active =
     data.find(({ id }) => id === (hovered ?? selectedId)) ?? data.at(-1);
 
@@ -156,101 +156,183 @@ export function AreaChart({
       <div className="trend-plot">
         <div className="trend-scale" aria-hidden="true">
           {ticks.map((tick) => (
-            <span key={tick} style={{ top: `${height(tick)}%` }}>
+            <span key={tick} style={{ top: `${pctY(tick)}%` }}>
               {format(tick)}
             </span>
           ))}
         </div>
         <div className="trend-canvas">
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <defs>
-              <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--series)" stopOpacity="0.3" />
-                <stop
-                  offset="100%"
-                  stopColor="var(--series)"
-                  stopOpacity="0.02"
-                />
-              </linearGradient>
-            </defs>
-            <GridRows
-              scale={gridScale}
-              tickValues={ticks}
-              width={100}
-              stroke="var(--line)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <motion.path
-              d={paths.fill}
-              fill={`url(#${gradient})`}
-              initial={reduce ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.45, ease: "easeOut" }}
-            />
-            {count === 1 ? (
-              <motion.rect
-                x={48.6}
-                y={height(data[0]?.value ?? 0)}
-                width={2.8}
-                height={100 - height(data[0]?.value ?? 0)}
-                fill="var(--series)"
-                initial={reduce ? false : { scaleY: 0 }}
-                animate={{ scaleY: 1 }}
-                style={{ transformBox: "fill-box", transformOrigin: "bottom" }}
-                transition={{ duration: 0.4, ease: "easeOut" }}
-              />
-            ) : (
-              <motion.path
-                d={paths.stroke}
-                fill="none"
-                stroke="var(--series)"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-                initial={reduce ? false : { pathLength: 0 }}
-                animate={{ pathLength: 1 }}
-                transition={{ duration: 0.9, ease: "easeOut" }}
-              />
-            )}
-          </svg>
-          {data.map(({ id, run, value, label, caption }, index) => (
-            <motion.button
-              key={id}
-              type="button"
-              className="trend-point"
-              style={{
-                left: `${position(index)}%`,
-                top: `${height(value)}%`,
-              }}
-              aria-label={`${label}, ${caption}`}
-              aria-pressed={selectedId === id}
-              disabled={locked}
-              title={`${label} · ${caption}`}
-              initial={reduce ? false : { opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.02, duration: 0.24 }}
-              onFocus={() => setHovered(id)}
-              onBlur={() => setHovered(undefined)}
-              onMouseEnter={() => setHovered(id)}
-              onMouseLeave={() => setHovered(undefined)}
-              onClick={() => onSelect(run)}
-            >
-              <span aria-hidden="true" />
-            </motion.button>
-          ))}
-          {marker !== undefined && (
-            <div
-              className="trend-marker"
-              style={{ top: `${height(marker)}%` }}
-              aria-hidden="true"
-            >
-              <span>median {format(marker)}</span>
-            </div>
-          )}
+          <ParentSize debounceTime={10}>
+            {({ width: measuredW, height: measuredH }) => {
+              const width = measuredW >= 10 ? measuredW : 640;
+              const height = measuredH >= 10 ? measuredH : 188;
+              const topY = topPad;
+              const bottomY = Math.max(topY + 1, height - bottomPad);
+              const spanY = bottomY - topY;
+              const plotW = Math.max(1, width - xPad * 2);
+              const getX = (index: number) =>
+                count <= 1 ? width / 2 : xPad + (index / (count - 1)) * plotW;
+              const getY = (value: number) =>
+                bottomY - (Math.max(0, Math.min(scale, value)) / scale) * spanY;
+              const points: Point[] = data.map(({ value }, index) => [
+                getX(index),
+                getY(value),
+              ]);
+              const strokeD =
+                line<Point>()
+                  .x((p) => p[0])
+                  .y((p) => p[1])
+                  .curve(curveMonotoneX)(points) ?? "";
+              const fillD =
+                area<Point>()
+                  .x((p) => p[0])
+                  .y0(bottomY)
+                  .y1((p) => p[1])
+                  .curve(curveMonotoneX)(points) ?? "";
+              const gridScale = Object.assign((v: number) => getY(v), {
+                domain: () => ticks,
+              });
+
+              return (
+                <>
+                  <svg
+                    width={width}
+                    height={height}
+                    viewBox={`0 0 ${width} ${height}`}
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <defs>
+                      <linearGradient
+                        id={gradientId}
+                        x1="0%"
+                        y1="0%"
+                        x2="0%"
+                        y2="100%"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="var(--series)"
+                          stopOpacity="0.38"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor="var(--series)"
+                          stopOpacity="0.0"
+                        />
+                      </linearGradient>
+                      <linearGradient
+                        id={gridMaskGradId}
+                        x1="0%"
+                        y1="0%"
+                        x2="100%"
+                        y2="0%"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="white"
+                          stopOpacity="0.15"
+                        />
+                        <stop offset="8%" stopColor="white" stopOpacity="1" />
+                        <stop offset="92%" stopColor="white" stopOpacity="1" />
+                        <stop
+                          offset="100%"
+                          stopColor="white"
+                          stopOpacity="0.15"
+                        />
+                      </linearGradient>
+                      <mask id={gridMaskId}>
+                        <rect
+                          x={0}
+                          y={0}
+                          width={width}
+                          height={height}
+                          fill={`url(#${gridMaskGradId})`}
+                        />
+                      </mask>
+                      <clipPath id={clipId}>
+                        <motion.rect
+                          x={0}
+                          y={0}
+                          height={height}
+                          initial={reduce ? false : { width: 0 }}
+                          animate={{ width }}
+                          transition={DEFAULT_CHART_ENTER_TRANSITION}
+                        />
+                      </clipPath>
+                    </defs>
+                    <g mask={`url(#${gridMaskId})`}>
+                      <GridRows
+                        scale={gridScale}
+                        tickValues={ticks}
+                        width={width}
+                        stroke="var(--line)"
+                        strokeDasharray="4,4"
+                      />
+                    </g>
+                    <g clipPath={`url(#${clipId})`}>
+                      <path d={fillD} fill={`url(#${gradientId})`} />
+                      {count === 1 ? (
+                        <rect
+                          x={width / 2 - 4}
+                          y={getY(data[0]?.value ?? 0)}
+                          width={8}
+                          height={Math.max(
+                            2,
+                            bottomY - getY(data[0]?.value ?? 0),
+                          )}
+                          fill="var(--series)"
+                        />
+                      ) : (
+                        <path
+                          d={strokeD}
+                          fill="none"
+                          stroke="var(--series)"
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                    </g>
+                  </svg>
+                  {data.map(({ id, run, value, label, caption }, index) => (
+                    <motion.button
+                      key={id}
+                      type="button"
+                      className="trend-point"
+                      style={{
+                        left: `${(getX(index) / width) * 100}%`,
+                        top: `${(getY(value) / height) * 100}%`,
+                      }}
+                      aria-label={`${label}, ${caption}`}
+                      aria-pressed={selectedId === id}
+                      disabled={locked}
+                      title={`${label} · ${caption}`}
+                      initial={reduce ? false : { opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.02, duration: 0.24 }}
+                      onFocus={() => setHovered(id)}
+                      onBlur={() => setHovered(undefined)}
+                      onMouseEnter={() => setHovered(id)}
+                      onMouseLeave={() => setHovered(undefined)}
+                      onClick={() => onSelect(run)}
+                    >
+                      <span aria-hidden="true" />
+                    </motion.button>
+                  ))}
+                  {marker !== undefined && (
+                    <div
+                      className="trend-marker"
+                      style={{ top: `${(getY(marker) / height) * 100}%` }}
+                      aria-hidden="true"
+                    >
+                      <span>median {format(marker)}</span>
+                    </div>
+                  )}
+                </>
+              );
+            }}
+          </ParentSize>
         </div>
       </div>
       <div className="trend-axis" aria-hidden="true">

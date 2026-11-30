@@ -9,7 +9,7 @@ import {
   readJsonObject,
   responseFields,
 } from "../../packages/contracts/http.ts";
-import { redact } from "../../packages/contracts/redact.ts";
+import { redact, sanitizeEvidence } from "../../packages/contracts/redact.ts";
 import type {
   createGitHubDelivery,
   DeliveryResult,
@@ -246,8 +246,8 @@ export function createReplay(
             "GET /shipments/{id}",
             legacy.source,
             `Consumer revision: ${revision}`,
-            `Previous API: PASS, ${JSON.stringify(legacy.before?.payload)}`,
-            `Current API: FAIL, expected ${expected}, ${JSON.stringify(legacy.after?.payload)}`,
+            `Previous API: PASS, ${sanitizeEvidence(legacy.before?.payload)}`,
+            `Current API: FAIL, expected ${expected}, ${sanitizeEvidence(legacy.after?.payload)}`,
             "Suggested migration: use status with state as a compatibility fallback.",
           ].join("\n"),
         );

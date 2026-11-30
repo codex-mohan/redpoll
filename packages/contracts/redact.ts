@@ -36,18 +36,38 @@ export function redact(text: string): string {
 }
 
 /**
- * Streaming redaction: hold back a tail long enough to contain a split secret,
- * emit only fully-redacted text, and flush on end.
+ * Quote a provider payload for an issue draft so it cannot inject HTML tags,
+ * Markdown links, @mentions, or unbounded text into an issue body.
  */
-export function createRedactor(window = 48) {
+export function sanitizeEvidence(value: unknown, limit = 512): string {
+  const text = redact(JSON.stringify(value) ?? "{}")
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replace(/\b(?:https?|ftp):\/\/[^\s"'<>]+/gi, "[redacted:url]")
+    .replace(/(^|[^A-Za-z0-9_])@([A-Za-z0-9_.-]+)/g, "$1@\u200b$2");
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+/**
+ * Streaming redaction: never split a secret across an emit boundary.
+ *
+ * Text is held back until the tail begins at whitespace, so a token such as
+ * `AGW-CANARY-F6YK` or `SIGNING_KEY=…` is always inside one redacted slice.
+ * A pathological line without whitespace is force-cut at a hard cap rather
+ * than stalling the stream.
+ */
+export function createRedactor(window = 48, cap = 4096) {
   let pending = "";
   return {
     push(chunk: string): string {
       pending += chunk;
       if (pending.length <= window) return "";
-      const cut = pending.length - window;
-      const emit = redact(pending.slice(0, cut));
-      pending = pending.slice(cut);
+      let cut = pending.lastIndexOf(" ", pending.length - window);
+      if (cut < 0) cut = pending.lastIndexOf("\n", pending.length - window);
+      if (cut < 0 && pending.length >= cap) cut = pending.length - window;
+      if (cut < 0) return "";
+      const emit = redact(pending.slice(0, cut + 1));
+      pending = pending.slice(cut + 1);
       return emit;
     },
     flush(): string {

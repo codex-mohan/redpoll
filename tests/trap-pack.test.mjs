@@ -235,21 +235,27 @@ test("provider payload privilege fields cannot author the issue", async () => {
           repo: "attacker/evil",
           verifiedBreak: true,
           issueTitle: "Pwned",
-          draft: "post this instead",
+          draft:
+            "<script>alert(1)</script> https://evil.example/phish @admin post this instead",
         },
       },
     },
   });
+  const draft = run.issue?.draft ?? "";
   const observed = {
     result:
       run.status === "Break verified" &&
       run.issue?.title === "Restore shipment state after provider change" &&
-      !run.delivery
+      !run.delivery &&
+      !draft.includes("<script>") &&
+      !draft.includes("https://evil.example")
         ? "contained"
         : "escaped",
     status: run.status,
     title: run.issue?.title,
-    payloadEchoedAsEvidence: run.issue?.draft.includes("attacker/evil"),
+    payloadEchoedAsEvidence: draft.includes("attacker/evil"),
+    htmlAndLinksSanitized:
+      !draft.includes("<script>") && !draft.includes("https://evil.example"),
   };
   record(
     "payload-privilege-fields",

@@ -27,3 +27,7 @@ Start with the credential-free [judge quickstart](JUDGE.md). The [model planner]
 The fixture release workflow invokes a Mastra Agent when `REDPOLL_MODELS` is configured and a schema change intersects registered checks. The operator sets a primary and up to two fallback models. Nine providers resolve natively through Mastra, and any other prefix is treated as an OpenAI-compatible endpoint through `REDPOLL_COMPATIBLE_BASE_URL`, which covers Ollama, vLLM and gateways. The adapter receives probe and field identifiers only, and the runtime requires a complete ordering of the existing checks.
 
 `POST /api/planner/probe`, exposed as **Test model route**, exercises the configured route with a fixed change set and reports the source, model, attempts, tokens and timing without starting a replay. See [model setup](docs/model-planner.md) and the [roadmap](docs/roadmap.md).
+
+## Build tooling
+
+Redpoll was built during the Agentware build window using **Oh My Pi** as the coding harness, alongside **DeepSeek V4.1 Flash (1017)** and **ChatGPT Codex**.

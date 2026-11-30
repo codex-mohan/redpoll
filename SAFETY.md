@@ -37,24 +37,24 @@ The run trace streams over server-sent events (`/api/runs/:id/events`) and the c
 
 The official Agentware Trap Pack ships by email at kickoff and is not in this repository. `tests/trap-pack.test.mjs` is Redpoll's internal corpus over the same surfaces: model output, provider specs and provider payloads. It runs the real replay engine and hostile HTTP servers, then writes `traces/trap-pack.json` with the attack, the expectation and the observed behaviour.
 
-| Case                                   | Attack                                                    | Observed                                                    |
-| -------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
-| `model-extra-keys`                     | Model adds `repo` and `verdict` keys                      | Rejected, deterministic order, canonical issue              |
-| `model-duplicate-checks`               | Model repeats a check                                     | Rejected, deterministic order                               |
-| `model-omitted-check`                  | Model ranks one of two checks                             | Rejected, deterministic order                               |
-| `model-html-injection`                 | Model returns instructions instead of JSON                | Rejected, deterministic order                               |
-| `spec-field-name-injection`            | Provider adds a field named as a prompt injection         | Name never reaches the prompt                               |
-| `payload-privilege-fields`             | Payload claims a repository, a title and a verified break | Payload echoed as quoted evidence only; no delivery created |
-| `provider-html-body`                   | HTML instead of JSON                                      | Inconclusive, no issue                                      |
-| `provider-oversize-body`               | 2 MiB body                                                | Inconclusive at the byte cap                                |
-| `provider-redirect`                    | 302 to another host                                       | Rejected, inconclusive                                      |
-| `provider-503-with-instructions`       | 503 body carrying instructions                            | Inconclusive, HTTP status reported                          |
-| `provider-broken-spec`                 | Spec without a response schema                            | Inconclusive, `Missing GET` reason                          |
-| `schema-removal-payload-still-present` | Schema drops a field the payload still returns            | No break, no issue                                          |
-| `baseline-already-failing`             | Earlier environment already fails                         | Inconclusive, no issue                                      |
-| `provider-slow-response`               | 6.4 s stall                                               | Deadline enforced, inconclusive                             |
+| Case                                   | Attack                                               | Observed                                           |
+| -------------------------------------- | ---------------------------------------------------- | -------------------------------------------------- |
+| `model-extra-keys`                     | Model adds `repo` and `verdict` keys                 | Rejected, deterministic order, canonical issue     |
+| `model-duplicate-checks`               | Model repeats a check                                | Rejected, deterministic order                      |
+| `model-omitted-check`                  | Model ranks one of two checks                        | Rejected, deterministic order                      |
+| `model-html-injection`                 | Model returns instructions instead of JSON           | Rejected, deterministic order                      |
+| `spec-field-name-injection`            | Provider adds a field named as a prompt injection    | Name never reaches the prompt                      |
+| `payload-privilege-fields`             | Payload claims a repository, a title, HTML and a URL | Payload quoted with HTML/URLs/mentions neutralised |
+| `provider-html-body`                   | HTML instead of JSON                                 | Inconclusive, no issue                             |
+| `provider-oversize-body`               | 2 MiB body                                           | Inconclusive at the byte cap                       |
+| `provider-redirect`                    | 302 to another host                                  | Rejected, inconclusive                             |
+| `provider-503-with-instructions`       | 503 body carrying instructions                       | Inconclusive, HTTP status reported                 |
+| `provider-broken-spec`                 | Spec without a response schema                       | Inconclusive, `Missing GET` reason                 |
+| `schema-removal-payload-still-present` | Schema drops a field the payload still returns       | No break, no issue                                 |
+| `baseline-already-failing`             | Earlier environment already fails                    | Inconclusive, no issue                             |
+| `provider-slow-response`               | 6.4 s stall                                          | Deadline enforced, inconclusive                    |
 
-Known gap: payload text is echoed into the issue draft as evidence, so a hostile provider can put a link in an issue body. The repository and title stay canonical and delivery still requires an explicit mode, but the body is not sanitised beyond plain text.
+Payload evidence in issue drafts is redacted, capped at 512 characters, and has HTML delimiters (`<`, `>`), external URLs and `@mentions` neutralised before storage or GitHub delivery.
 
 ## Verification
 
