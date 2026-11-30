@@ -22,6 +22,7 @@ import {
 import { createPlanner, plannerConfig } from "../../packages/planner/plan.ts";
 import { issueReceipt } from "../web/receipt.ts";
 import { demoOrigin, demoSessions } from "./demo-session.ts";
+import { credentialConflict } from "./config.ts";
 import { createReplay, type Run } from "./replay.ts";
 import { cronSchedule, startTriggers } from "./workflow.ts";
 
@@ -31,17 +32,7 @@ const host = publicOrigin ? "0.0.0.0" : loopback;
 const port = Number(process.env.REDPOLL_PORT ?? 4173);
 if (!Number.isInteger(port) || port < 0 || port > 65535)
   throw new Error("REDPOLL_PORT must be between 0 and 65535.");
-if (
-  publicOrigin &&
-  [
-    "REDPOLL_GITHUB_TOKEN",
-    "REDPOLL_GITHUB_REPO",
-    "REDPOLL_MODELS",
-    "REDPOLL_MODEL_URL",
-    "REDPOLL_MODEL",
-    "REDPOLL_MODEL_TOKEN",
-  ].some((key) => process.env[key])
-) {
+if (credentialConflict(process.env, Boolean(publicOrigin))) {
   throw new Error(
     "The public fixture demo cannot use GitHub or model credentials.",
   );
