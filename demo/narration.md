@@ -1,5 +1,7 @@
 # Demo narration
 
+The generated files (`intro.mp4`, `master.mp4`, `redpoll-demo.mp4`, `raw.webm`, `voice2/`, `cues.json`, `intro-cues.json`, `proof/`) stay outside the repository, in `~/redpoll-demo-artifacts`. Rebuild them with the commands below; only the finished `redpoll-demo-voice.mp4` is tracked.
+
 Recorded against the running runtime: `node scripts/record-intro.mjs && node scripts/record-demo.mjs && node scripts/narrate.mjs && node scripts/mux-voice.mjs`.
 `record-demo.mjs` writes `demo/cues.json`; `mux-voice.mjs` places each line on its cue. The GitHub beat
 navigates to the live pull request, so the video shows the App's comment, check run and issue.
