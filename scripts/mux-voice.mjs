@@ -114,11 +114,11 @@ const placement = [
   })),
 ];
 const filter = [
-  ...placement.map(({ line, at }, index) => {
+  ...placement.map(({ at }, index) => {
     const ms = Math.round(at * 1000);
     return `[${index + 1}]adelay=${ms}|${ms}[a${index + 1}]`;
   }),
-  `${placement.map((_, index) => `[a${index + 1}]`).join("")}amix=inputs=${placement.length}:normalize=0:dropout_transition=0,alimiter=limit=0.89,apad[a]`,
+  `${placement.map((_entry, index) => `[a${index + 1}]`).join("")}amix=inputs=${placement.length}:normalize=0:dropout_transition=0,alimiter=limit=0.89,apad[a]`,
 ].join(";");
 
 execFileSync(

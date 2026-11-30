@@ -8,7 +8,10 @@
       "!**/playwright-report",
       "!**/dist",
       "!**/vendor",
-      "!**/.redpoll-offline-stage"
+      "!**/.redpoll-offline-stage",
+      "!**/graphify-out",
+      "!**/demo/frames",
+      "!**/demo/voice2"
     ]
   },
   "formatter": {

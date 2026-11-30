@@ -17,3 +17,5 @@ demo/voice2/
 demo/intro.webm
 demo/master.mp4
 demo/concat.txt
+graphify-out/graph.html
+graphify-out/cache/

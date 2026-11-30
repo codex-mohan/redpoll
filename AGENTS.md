@@ -64,6 +64,15 @@ The console is a dense, evidence-first dashboard, not a landing page.
 4. Fingerprint repository, provider, operation, change and probe identity. Persist an outbox entry before posting, serialize writes per fingerprint, reconcile ambiguous outcomes against the remote marker, and read back the issue URL. Cancellation aborts probes and gates queued writes.
 5. Browser requests stay on the runtime origin. The hosted deployment uses an isolated fixture with session-scoped history and receipts. No public endpoint may accept arbitrary repositories, URLs or commands. Keep per-session and global run budgets, a concurrency limit and request deadlines.
 
+## Code graph
+
+`packages/review/graph.ts` reads `graphify-out/graph.json`, produced by Graphify's
+tree-sitter pass (`python -m graphify update .`). It answers one question: given the
+files a change touched, which other files depend on them. `consumersTouched` narrows
+that to registered consumer checks. Edges carry `EXTRACTED` or `INFERRED` confidence;
+never present an inferred edge as a fact. Rebuild the graph after moving modules and
+commit `graph.json` with the report, not `graph.html`.
+
 ## Model provider contract
 
 `REDPOLL_MODELS` is an ordered priority list of `provider/model` entries, at most three, validated at startup by `packages/planner/mastra.ts`.
