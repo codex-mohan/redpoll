@@ -1,86 +1,22 @@
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  viewBox="0 0 512 512"
-  role="img"
-  aria-label="Redpoll"
->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Redpoll">
+  <rect width="512" height="512" fill="#0b0c0d"/>
   <defs>
-    <pattern
-      id="hatch"
-      width="10"
-      height="10"
-      patternTransform="rotate(45)"
-      patternUnits="userSpaceOnUse"
-    >
-      <line
-        x1="0"
-        y1="0"
-        x2="0"
-        y2="10"
-        stroke="#ff7578"
-        stroke-width="1.75"
-        stroke-opacity="0.38"
-      />
+    <pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="10" height="10" fill="#0b0c0d"/>
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#6a3a3a" stroke-width="3"/>
     </pattern>
   </defs>
-
-  <!-- Canvas & precision outer frame -->
-  <rect width="512" height="512" fill="#0a0b0c" />
-  <rect
-    x="16"
-    y="16"
-    width="480"
-    height="480"
-    fill="#0d0f10"
-    stroke="#353638"
-    stroke-width="2"
-  />
-
-  <!-- Corner calibration ticks -->
+  <rect x="14" y="14" width="484" height="484" fill="none" stroke="#3b3d3f" stroke-width="2"/>
+  <path d="M14 44V14h30M468 14h30v30M498 468v30h-30M44 498H14v-30" stroke="#6d6f71" stroke-width="2" fill="none"/>
+  <rect x="76" y="86" width="352" height="326" fill="none" stroke="#232527" stroke-width="2"/>
+  <path d="M136 86v326M196 86v326M256 86v326M316 86v326M376 86v326M76 146h352M76 206h352M76 266h352M76 326h352" stroke="#1b1d1e" stroke-width="1"/>
+  <rect x="304" y="252" width="124" height="160" fill="url(#hatch)"/>
   <path
-    d="M16 44h16M44 16v16M496 44h-16M468 16v16M16 468h16M44 496v-16M496 468h-16M468 496v-16"
-    stroke="#525354"
-    stroke-width="2"
+    d="M136 118h156l46 46v64l-40 40h-46l106 144h-68L202 274h-18v138h-48z
+       M184 166h96l16 16v34l-16 16H184z"
+    fill="#e9e7e3"
+    fill-rule="evenodd"
   />
-
-  <!-- Inner telemetry grid (6x6 cells of 60px, from 76 to 436) -->
-  <path
-    d="M76 136h360M76 196h360M76 256h360M76 316h360M76 376h360M136 76v360M196 76v360M256 76v360M316 76v360M376 76v360"
-    stroke="#181b1d"
-    stroke-width="1.5"
-  />
-  <rect
-    x="76"
-    y="76"
-    width="360"
-    height="360"
-    fill="none"
-    stroke="#26292c"
-    stroke-width="1.5"
-  />
-
-  <!-- Hatched regression diff zone in lower-right quadrant -->
-  <rect x="256" y="256" width="180" height="180" fill="url(#hatch)" />
-
-  <!-- Architectural R Monogram + Before/After Replay Geometry -->
-  <!-- Left vertical pillar (Baseline stream) -->
-  <path d="M136 116h54v280h-54z" fill="#edecea" />
-
-  <!-- Amber baseline anchor block (separated by crisp 6px gap) -->
-  <rect x="136" y="362" width="54" height="34" fill="#e3b878" />
-  <rect x="136" y="354" width="54" height="8" fill="#0d0f10" />
-
-  <!-- Upper loop of R (Chamfered technical bowl) -->
-  <path
-    d="M190 116h122l44 44v68l-44 44H190v-48h100l16-16v-28l-16-16H190z"
-    fill="#edecea"
-  />
-
-  <!-- Diagonal regression leg of R ( cleanly sheared off the crossbar ) -->
-  <path d="M242 272h60l84 124h-60z" fill="#edecea" />
-
-  <!-- Redpoll Crimson Crown / Verdict Beacon (top-right cell, aligned to grid) -->
-  <rect x="332" y="92" width="68" height="68" fill="#0d0f10" />
-  <rect x="340" y="100" width="52" height="52" fill="#ff7578" />
-  <rect x="357" y="117" width="18" height="18" fill="#0a0b0c" />
+  <rect x="338" y="96" width="56" height="56" fill="none" stroke="#ff7578" stroke-width="16"/>
+  <rect x="132" y="344" width="52" height="30" fill="#e6bb7d"/>
 </svg>

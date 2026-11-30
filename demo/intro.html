@@ -341,17 +341,40 @@
         class="mark"
         viewBox="0 0 512 512"
         role="img"
-        aria-label="Redpoll monogram"
+        aria-label="Redpoll"
       >
+        <defs>
+          <pattern
+            id="mark-hatch"
+            width="10"
+            height="10"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <line x1="0" y1="0" x2="0" y2="10" stroke="#6a3a3a" stroke-width="3" />
+          </pattern>
+        </defs>
+        <rect x="14" y="14" width="484" height="484" fill="none" stroke="#3b3d3f" stroke-width="3" />
         <path
-          d="M176 380V236a104 104 0 0 1 104-104h24"
+          d="M14 44V14h30M468 14h30v30M498 468v30h-30M44 498H14v-30"
+          stroke="#6d6f71"
+          stroke-width="3"
           fill="none"
-          stroke="#f2eee2"
-          stroke-width="60"
-          stroke-linecap="butt"
         />
-        <rect class="dot" x="288" y="120" width="44" height="44" fill="#ff7578" />
-        <rect x="146" y="352" width="60" height="28" fill="#e3b878" />
+        <rect x="76" y="86" width="352" height="326" fill="none" stroke="#232527" stroke-width="3" />
+        <path
+          d="M136 86v326M196 86v326M256 86v326M316 86v326M376 86v326M76 146h352M76 206h352M76 266h352M76 326h352"
+          stroke="#1b1d1e"
+          stroke-width="2"
+        />
+        <rect x="304" y="252" width="124" height="160" fill="url(#mark-hatch)" />
+        <path
+          d="M136 118h156l46 46v64l-40 40h-46l106 144h-68L202 274h-18v138h-48z M184 166h96l16 16v34l-16 16H184z"
+          fill="#e9e7e3"
+          fill-rule="evenodd"
+        />
+        <rect x="338" y="96" width="56" height="56" fill="none" stroke="#ff7578" stroke-width="16" />
+        <rect x="132" y="344" width="52" height="30" fill="#e6bb7d" />
       </svg>
       <h1 class="title">REDPOLL</h1>
       <p class="lede">
