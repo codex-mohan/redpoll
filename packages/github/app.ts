@@ -137,7 +137,7 @@ export function createAppClient(auth: AppAuth, request: typeof fetch = fetch) {
     const repositories = await app<{
       repositories?: Array<{ full_name?: string }>;
     }>(`/installation/repositories`)
-      .then((value) =>
+      .then((value: { repositories?: Array<{ full_name?: string }> }) =>
         (value.repositories ?? [])
           .map(({ full_name }) => full_name)
           .filter((name): name is string => typeof name === "string"),

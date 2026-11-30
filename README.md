@@ -82,6 +82,20 @@ suite, install its dependencies, or modify its source. The only file it writes
 inside a watched checkout is `graphify-out/`, produced by Graphify during an
 explicit reindex.
 
+## The sample scenario, already on GitHub
+
+[`codex-mohan/redpoll-demo-service`](https://github.com/codex-mohan/redpoll-demo-service) is a small shipment tracker whose provider released `v1.5.0` and renamed `state` to `status`. The pull request that pins the release — [#1](https://github.com/codex-mohan/redpoll-demo-service/pull/1) — is broken by that release: its own CI fails in `contract/check.mjs`.
+
+Redpoll's GitHub App acted on it without a token in the repository:
+
+| Surface                                                                            | Result                                                                                                                                                            |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Pull request comment](https://github.com/codex-mohan/redpoll-demo-service/pull/1) | Mapping `contract/versions.json` → the declared profile, provider delta `removed state, added status`, `lifecycle field` pass → fail, `compatibility field` holds |
+| [Check run](https://github.com/codex-mohan/redpoll-demo-service/pull/1/checks)     | `redpoll-codex-public` on the head commit, beside the repository's failing CI job                                                                                 |
+| [Issue #3](https://github.com/codex-mohan/redpoll-demo-service/issues/3)           | The verified receipt: field, both payloads, mapping, suggested migration                                                                                          |
+
+Reproduce locally with `pnpm redpoll review https://github.com/codex-mohan/redpoll-demo-service/pull/1 --dry`, or point `REDPOLL_WATCH_REPO` at your own repository.
+
 ## Quickstart
 
 Requirements: Node.js 24 or newer, pnpm 10.

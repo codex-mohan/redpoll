@@ -176,6 +176,71 @@ const replay = createReplay(
   github,
   planner,
 );
+
+function questionFrom(input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || !("question" in input)) return;
+  const raw = input.question;
+  const question = typeof raw === "string" ? raw.trim() : "";
+  return question.length >= 3 && question.length <= 300 ? question : undefined;
+}
+
+function chargeChat(runId: string, sessionKey: string): boolean {
+  return (
+    spendChat(`run:${sessionKey}:${runId}`, CHAT_PER_RUN) &&
+    spendChat(`session:${sessionKey}`, CHAT_PER_SESSION)
+  );
+}
+
+async function streamAnswer(
+  res: ServerResponse,
+  run: Run,
+  conversationId: string,
+  question: string,
+) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-store, no-transform",
+    "X-Accel-Buffering": "no",
+  });
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  const send = (event: unknown) =>
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  const redactor = createRedactor();
+  try {
+    replay.appendMessage(conversationId, "user", { text: redact(question) });
+    for await (const event of respond.stream(
+      run,
+      question,
+      controller.signal,
+    )) {
+      if (event.type === "text") {
+        const text = redactor.push(event.text);
+        if (text) send({ type: "text", text });
+        continue;
+      }
+      if (event.type === "done") {
+        const tail = redactor.flush();
+        if (tail) send({ type: "text", text: tail });
+        const { answer, ...rest } = event.answer;
+        const safe = { ...rest, answer: redact(answer) };
+        send({ type: "done", answer: safe });
+        replay.appendMessage(conversationId, "analyst", {
+          answer: safe,
+          toolCalls: (rest.toolCalls ?? []).map(({ name }) => name),
+        });
+        continue;
+      }
+      send(event);
+    }
+  } catch (error) {
+    send({
+      type: "error",
+      message: error instanceof Error ? error.message : "The analyst failed.",
+    });
+  }
+  res.end();
+}
 const schedule = publicOrigin ? undefined : cronSchedule(process.env);
 const reviewSettings = reviewConfig(
   process.env,
@@ -204,6 +269,9 @@ const reviewer = createPullReviewer({
   consumers: (ref) => watch.consumersFor(`${ref.owner}/${ref.repo}`),
   scope: (ref) => watch.has(`${ref.owner}/${ref.repo}`),
   scenario: reviewScenario,
+  publishIssue: settings
+    ? (issue) => github!.adapter.publish(issue)
+    : undefined,
   replay: async (ref, signal) => {
     const name = `${ref.owner}/${ref.repo}`;
     const watched = watch.get(name);
@@ -437,6 +505,29 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       json(res, 200, replay.get(chatPath[1]) ? replay.chat(chatPath[1]) : []);
+      return;
+    }
+    const conversationsPath = /^\/api\/runs\/([a-f\d-]+)\/conversations$/.exec(
+      path,
+    );
+    if (conversationsPath) {
+      if (!canRead(conversationsPath[1]) || !replay.get(conversationsPath[1])) {
+        json(res, 404, { error: "Run not found." });
+        return;
+      }
+      json(res, 200, replay.conversations(conversationsPath[1]));
+      return;
+    }
+    const messagesPath = /^\/api\/conversations\/([a-f\d-]+)\/messages$/.exec(
+      path,
+    );
+    if (messagesPath) {
+      const conversation = replay.conversation(messagesPath[1]);
+      if (!conversation || !canRead(conversation.runId)) {
+        json(res, 404, { error: "Conversation not found." });
+        return;
+      }
+      json(res, 200, replay.messages(conversation.id));
       return;
     }
     const draftPath = /^\/api\/runs\/([a-f\d-]+)\/github-draft$/.exec(path);

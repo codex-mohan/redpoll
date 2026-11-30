@@ -206,6 +206,50 @@ test("a passing review concludes success", async () => {
   assert.equal(github.state.checks[0].body.conclusion, "success");
 });
 
+test("a verified regression files one issue through the delivery adapter", async () => {
+  const github = fakeGitHub();
+  const issues = [];
+  const outcome = await reviewer(github, {
+    publishIssue: async (issue) => {
+      issues.push(issue);
+      return {
+        state: "delivered",
+        url: "https://github.com/acme/checkout/issues/3",
+        number: 3,
+        reused: false,
+      };
+    },
+  }).review(ref);
+  assert.equal(outcome.verdict, "Break verified");
+  assert.equal(outcome.issueUrl, "https://github.com/acme/checkout/issues/3");
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].title, /Restore state read by shipment reader/);
+  assert.match(issues[0].draft, /CONFIRMED regression/);
+  assert.match(issues[0].draft, /acme\/checkout\/pull\/7/);
+  assert.equal(issues[0].id.length, 16);
+});
+
+test("a passing review files nothing", async () => {
+  const github = fakeGitHub();
+  let filed = 0;
+  await reviewer(github, {
+    publishIssue: async () => {
+      filed += 1;
+      return { state: "delivered", url: "u", number: 1 };
+    },
+    replay: async () => ({
+      ...evidence,
+      status: "No break",
+      checks: evidence.checks.map((check) => ({
+        ...check,
+        after: true,
+        confirmed: false,
+      })),
+    }),
+  }).review(ref);
+  assert.equal(filed, 0);
+});
+
 test("a repeated review updates its own comment instead of posting another", async () => {
   const github = fakeGitHub();
   const review = reviewer(github);

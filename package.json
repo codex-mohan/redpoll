@@ -43,10 +43,12 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.62",
     "@mastra/core": "1.78.0",
+    "@streamdown/code": "^2.0.1",
     "d3-shape": "3.2.0",
     "framer-motion": "12.42.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "streamdown": "^2.8.1",
     "zod": "4.6.5"
   }
 }

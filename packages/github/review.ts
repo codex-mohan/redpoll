@@ -56,12 +56,15 @@ export type ReviewEvidence = {
   }>;
 };
 
+export type Issue = { id: string; title: string; draft: string };
+
 export type ReviewOutcome =
   | {
       state: "commented" | "updated";
       url: string;
       commentUrl: string;
       checkUrl?: string;
+      issueUrl?: string;
       verdict: string;
     }
   | { state: "skipped"; reason: string };
@@ -201,6 +204,53 @@ export function renderReview(
   return `${body.slice(0, cut > 0 ? cut : 59_800)}\n…truncated`;
 }
 
+export function renderIssue(
+  pull: Pull,
+  touched: Array<{
+    file: string;
+    hops: number;
+    via: string;
+    confidence: string;
+  }>,
+  evidence: ReviewEvidence,
+): Issue {
+  const regressed = evidence.checks.filter(({ confirmed }) => confirmed);
+  const fields = regressed
+    .map(({ previousField }) => previousField)
+    .filter((field): field is string => Boolean(field));
+  const title = `Restore ${fields.join(", ") || "the provider field"} read by ${evidence.profile}`;
+  const draft = redact(
+    [
+      title,
+      `Repository: ${pull.ref.owner}/${pull.ref.repo}`,
+      `Pull request: ${pull.htmlUrl}`,
+      `Operation: ${evidence.operation}`,
+      `Declared profile: ${evidence.profile}`,
+      `Head: ${pull.headSha}`,
+      `Provider change: removed ${evidence.changes.removed.join(", ") || "nothing"}; added ${evidence.changes.added.join(", ") || "nothing"}`,
+      ...evidence.checks.map(
+        ({ name, previousField, currentField, before, after, confirmed }) =>
+          `Check ${name}: reads ${previousField ?? currentField ?? "none"} · previous ${before ? "pass" : "fail"} · current ${after ? "pass" : "fail"}${confirmed ? " · CONFIRMED regression" : ""}`,
+      ),
+      `Mapping: ${touched.map(({ file, hops }) => `${file} (${hops} hop${hops === 1 ? "" : "s"})`).join(", ")}`,
+      `Suggested migration: read ${evidence.changes.added[0] ?? "the replacement field"} with ${fields[0] ?? "the old field"} as a compatibility fallback.`,
+    ].join("\n"),
+  );
+  const id = createHash("sha256")
+    .update(
+      JSON.stringify({
+        repo: `${pull.ref.owner}/${pull.ref.repo}`,
+        profile: evidence.profile,
+        fields,
+        head: pull.headSha,
+        status: evidence.status,
+      }),
+    )
+    .digest("hex")
+    .slice(0, 16);
+  return { id, title, draft };
+}
+
 export function createPullReviewer(options: {
   token?: string;
   appToken?: (ref: PullRef) => Promise<string>;
@@ -210,6 +260,12 @@ export function createPullReviewer(options: {
   consumers: readonly string[] | ((ref: PullRef) => readonly string[]);
   scope?: (ref: PullRef) => boolean;
   replay: (ref: PullRef, signal: AbortSignal) => Promise<ReviewEvidence>;
+  publishIssue?: (issue: Issue) => Promise<{
+    state: "delivered" | "pending";
+    url?: string;
+    number?: number;
+    reused?: boolean;
+  }>;
   scenario: string;
 }) {
   const request = options.request ?? fetch;
@@ -565,7 +621,18 @@ export function createPullReviewer(options: {
       evidence,
       body,
     ).catch(() => undefined);
-    return { ...result, verdict: evidence.status, checkUrl };
+    let issueUrl: string | undefined;
+    if (evidence.status === "Break verified" && options.publishIssue) {
+      const issue = renderIssue(pull, touched, evidence);
+      const delivery = await options.publishIssue(issue).catch((error) => {
+        console.warn(
+          `redpoll: issue delivery failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return undefined;
+      });
+      issueUrl = delivery?.url;
+    }
+    return { ...result, verdict: evidence.status, checkUrl, issueUrl };
   }
 
   return {

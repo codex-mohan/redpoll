@@ -75,31 +75,175 @@ export function createReplay(
   plan = createPlanner(),
 ) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS chat_messages (
-      run_id TEXT NOT NULL,
-      seq INTEGER NOT NULL,
-      role TEXT NOT NULL,
-      body TEXT NOT NULL,
-      at TEXT NOT NULL,
-      PRIMARY KEY (run_id, seq)
-    );
     CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS issues (
       id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, title TEXT NOT NULL, draft TEXT NOT NULL
     );
   `);
-  const chatList = db.prepare(
-    "SELECT seq, role, body, at FROM chat_messages WHERE run_id = ? ORDER BY seq",
+
+  // One conversation per run before this schema change: keep the transcript,
+  // give it a stable title, then retire the flat table.
+  const legacy = db.prepare("PRAGMA table_info(chat_messages)").all() as Array<{
+    name: string;
+  }>;
+  if (legacy.length && !legacy.some(({ name }) => name === "conversation_id")) {
+    const rows = db
+      .prepare(
+        "SELECT run_id, seq, role, body, at FROM chat_messages ORDER BY run_id, seq",
+      )
+      .all() as Array<{
+      run_id: string;
+      seq: number;
+      role: string;
+      body: string;
+      at: string;
+    }>;
+    db.exec(`
+      ALTER TABLE chat_messages RENAME TO chat_messages_legacy;
+      CREATE TABLE conversations (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE chat_messages (
+        conversation_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        body TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, seq)
+      );
+    `);
+    const insertConversation = db.prepare(
+      "INSERT INTO conversations (id, run_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const insertMessage = db.prepare(
+      "INSERT INTO chat_messages (conversation_id, seq, role, body, at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const groups = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = groups.get(row.run_id) ?? [];
+      group.push(row);
+      groups.set(row.run_id, group);
+    }
+    for (const [runId, messages] of groups) {
+      const id = randomUUID();
+      insertConversation.run(
+        id,
+        runId,
+        `Run ${runId.slice(0, 8)}`,
+        messages[0].at,
+        messages.at(-1)?.at ?? messages[0].at,
+      );
+      for (const message of messages)
+        insertMessage.run(
+          id,
+          message.seq,
+          message.role,
+          message.body,
+          message.at,
+        );
+    }
+    db.exec("DROP TABLE chat_messages_legacy;");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS conversations (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      conversation_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      body TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (conversation_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS conversations_by_run
+      ON conversations(run_id, updated_at);
+  `);
+
+  type StoredMessage = { seq: number; role: string; body: string; at: string };
+  type StoredConversation = {
+    id: string;
+    runId: string;
+    title: string;
+    createdAt: string;
+    updatedAt: string;
+  };
+  const conversationList = db.prepare(
+    `SELECT c.id, c.title, c.created_at AS createdAt, c.updated_at AS updatedAt,
+       (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id) AS messages
+     FROM conversations c WHERE c.run_id = ?
+     ORDER BY c.updated_at DESC, c.rowid DESC`,
   );
-  const chatNext = db.prepare(
-    "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM chat_messages WHERE run_id = ?",
+  const conversationGet = db.prepare(
+    "SELECT id, run_id AS runId, title, created_at AS createdAt, updated_at AS updatedAt FROM conversations WHERE id = ?",
   );
-  const chatInsert = db.prepare(
-    "INSERT INTO chat_messages (run_id, seq, role, body, at) VALUES (?, ?, ?, ?, ?)",
+  const conversationLatest = db.prepare(
+    "SELECT id FROM conversations WHERE run_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
   );
-  const chatPrune = db.prepare(
-    "DELETE FROM chat_messages WHERE run_id = ? AND seq <= ?",
+  const conversationInsert = db.prepare(
+    "INSERT INTO conversations (id, run_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
   );
+  const conversationTouch = db.prepare(
+    "UPDATE conversations SET updated_at = ? WHERE id = ?",
+  );
+  const conversationRetitle = db.prepare(
+    "UPDATE conversations SET title = ? WHERE id = ?",
+  );
+  const messageList = db.prepare(
+    "SELECT seq, role, body, at FROM chat_messages WHERE conversation_id = ? ORDER BY seq",
+  );
+  const messageNext = db.prepare(
+    "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM chat_messages WHERE conversation_id = ?",
+  );
+  const messageInsert = db.prepare(
+    "INSERT INTO chat_messages (conversation_id, seq, role, body, at) VALUES (?, ?, ?, ?, ?)",
+  );
+  const messagePrune = db.prepare(
+    "DELETE FROM chat_messages WHERE conversation_id = ? AND seq <= ?",
+  );
+  const readMessages = (conversationId: string) =>
+    (messageList.all(conversationId) as StoredMessage[]).map(
+      ({ seq, role, body, at }) => ({
+        seq,
+        role,
+        at,
+        ...(JSON.parse(body) as Record<string, unknown>),
+      }),
+    );
+  const createConversation = (runId: string, title = "") => {
+    const id = randomUUID();
+    const at = new Date().toISOString();
+    const trimmed = title.trim().slice(0, 80);
+    conversationInsert.run(id, runId, trimmed, at, at);
+    return { id, title: trimmed, createdAt: at, updatedAt: at, messages: 0 };
+  };
+  const appendMessage = (
+    conversationId: string,
+    role: "user" | "analyst",
+    body: unknown,
+  ) => {
+    const next = (messageNext.get(conversationId) as { next: number }).next;
+    const at = new Date().toISOString();
+    messageInsert.run(conversationId, next, role, JSON.stringify(body), at);
+    if (next > 40) messagePrune.run(conversationId, next - 40);
+    conversationTouch.run(at, conversationId);
+    if (role === "user") {
+      const conversation = conversationGet.get(conversationId) as
+        | StoredConversation
+        | undefined;
+      const text = (body as { text?: unknown } | null)?.text;
+      if (conversation && !conversation.title && typeof text === "string")
+        conversationRetitle.run(text.trim().slice(0, 60), conversationId);
+    }
+  };
   const active = new Map<string, AbortController>();
   const subscribers = new Map<string, Set<(run: Run) => void>>();
   const persist = db.prepare(
@@ -321,31 +465,30 @@ export function createReplay(
     get,
     list,
     issue,
+    conversations(runId: string) {
+      return conversationList.all(runId) as Array<
+        Omit<StoredConversation, "runId"> & { messages: number }
+      >;
+    },
+    conversation(id: string) {
+      return conversationGet.get(id) as StoredConversation | undefined;
+    },
+    conversationLatest(runId: string) {
+      const row = conversationLatest.get(runId) as { id: string } | undefined;
+      return row
+        ? (conversationGet.get(row.id) as StoredConversation)
+        : undefined;
+    },
+    createConversation,
+    messages: readMessages,
+    appendMessage,
     chat(runId: string) {
-      return (
-        chatList.all(runId) as Array<{
-          seq: number;
-          role: string;
-          body: string;
-          at: string;
-        }>
-      ).map(({ seq, role, body, at }) => ({
-        seq,
-        role,
-        at,
-        ...(JSON.parse(body) as Record<string, unknown>),
-      }));
+      const row = conversationLatest.get(runId) as { id: string } | undefined;
+      return row ? readMessages(row.id) : [];
     },
     appendChat(runId: string, role: "user" | "analyst", body: unknown) {
-      const next = (chatNext.get(runId) as { next: number }).next;
-      chatInsert.run(
-        runId,
-        next,
-        role,
-        JSON.stringify(body),
-        new Date().toISOString(),
-      );
-      if (next > 40) chatPrune.run(runId, next - 40);
+      const row = conversationLatest.get(runId) as { id: string } | undefined;
+      appendMessage(row?.id ?? createConversation(runId).id, role, body);
     },
     draft(id: string) {
       const run = get(id);
